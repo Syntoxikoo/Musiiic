@@ -1,0 +1,10 @@
+# Rust
+app/target/
+
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+.pytest_cache/
+
+.DS_Store

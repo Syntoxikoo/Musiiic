@@ -1,0 +1,501 @@
+//! Find songs that are in the library twice.
+//!
+//! - exact: the same audio, whatever the filename and tags. Compared by
+//!   decoding to PCM with ffmpeg and hashing it; only files of the same length
+//!   (±1 s) are decoded.
+//! - same title: cleaned-up titles match (regex) and lengths are within 2 s.
+//! - Laya (if turned on in the settings): titles that share most of their
+//!   words and lengths within 2 s, which the Laya model judges to be the same
+//!   recording.
+//!
+//! The scan changes nothing: it reports pairs, and the user picks which ones
+//! [`move_to_duplicates`] moves (nothing is ever deleted).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+use sha2::{Digest, Sha256};
+
+use crate::jobs::{DuplicateKind, DuplicatePair, Emitter, Event, SongFile};
+use crate::library::{self, Library};
+use crate::titles::{song_key, word_overlap};
+use crate::tools;
+
+const SAME_LENGTH_S: f64 = 2.0;
+/// Titles sharing at least this share of words go to Laya.
+const LAYA_MIN_OVERLAP: f32 = 0.5;
+/// The Laya answer that makes two files a likely duplicate.
+const SAME_RECORDING: &str = "same recording";
+/// Hub id or local folder; override with $MUSICDL_LAYA_MODEL.
+const LAYA_MODEL: &str = "convaiinnovations/laya";
+
+/// `use_laya`: also ask Laya about near-matching titles (downloads it if missing).
+pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::Result<()> {
+    let files = lib.audio_files();
+    out.info(format!("{} morceaux à analyser", files.len()));
+    let lengths: HashMap<PathBuf, f64> = files
+        .iter()
+        .map(|p| (p.clone(), library::duration(p)))
+        .collect();
+
+    // 1. exact duplicates
+    let candidates: Vec<&PathBuf> = same_length_groups(&lengths).into_iter().flatten().collect();
+    let mut by_hash: HashMap<[u8; 32], Vec<PathBuf>> = HashMap::new();
+    if !candidates.is_empty() {
+        let ffmpeg = tools::ensure_blocking(out)?.ffmpeg;
+        out.info(format!(
+            "Comparaison du son de {} fichiers de même durée…",
+            candidates.len()
+        ));
+        for (i, path) in candidates.iter().enumerate() {
+            out.emit(Event::Progress {
+                done: i + 1,
+                total: candidates.len(),
+            });
+            match audio_hash(&ffmpeg, path) {
+                Ok(hash) => by_hash.entry(hash).or_default().push((*path).clone()),
+                Err(e) => out.info(format!("{} : illisible ({e})", name(path))),
+            }
+        }
+    }
+    let mut exact: Vec<Vec<PathBuf>> = by_hash.into_values().filter(|g| g.len() > 1).collect();
+    exact.sort();
+    let in_exact: HashSet<&PathBuf> = exact.iter().flatten().collect();
+
+    // 2. same title (regex), not already exact
+    let rest: Vec<&PathBuf> = files.iter().filter(|p| !in_exact.contains(p)).collect();
+    let keys: HashMap<&PathBuf, String> = rest.iter().map(|p| (*p, song_key(&stem(p)))).collect();
+    let mut by_key: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+    for p in &rest {
+        by_key.entry(&keys[p]).or_default().push((*p).clone());
+    }
+    let mut same_title: Vec<Vec<PathBuf>> = by_key
+        .into_values()
+        .filter(|g| g.len() > 1 && spread(g, &lengths) <= SAME_LENGTH_S)
+        .collect();
+    same_title.sort();
+
+    // 3. Laya, on near-matching titles the regex couldn't settle
+    let pairs = if use_laya {
+        laya_candidates(&rest, &keys, &lengths)
+    } else {
+        Vec::new()
+    };
+    let laya = if pairs.is_empty() {
+        Vec::new()
+    } else {
+        judge_with_laya(&pairs, out)
+    };
+
+    let file = |path: &PathBuf| SongFile {
+        path: path.clone(),
+        seconds: lengths[path],
+        bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+    };
+    let mut pairs = Vec::new();
+    for (kind, group) in exact
+        .iter()
+        .map(|g| (DuplicateKind::Exact, g))
+        .chain(same_title.iter().map(|g| (DuplicateKind::SameTitle, g)))
+    {
+        let keep = keeper(group, lib);
+        for other in group.iter().filter(|p| *p != keep) {
+            pairs.push(DuplicatePair {
+                kind,
+                keep: file(keep),
+                remove: file(other),
+            });
+        }
+    }
+    for &(a, b, p) in &laya {
+        let pair = [a.clone(), b.clone()];
+        let keep = keeper(&pair, lib);
+        let other = if keep == a { b } else { a };
+        pairs.push(DuplicatePair {
+            kind: DuplicateKind::Laya(p as f32),
+            keep: file(keep),
+            remove: file(other),
+        });
+    }
+
+    let summary = match pairs.len() {
+        0 => "Aucun doublon trouvé".to_string(),
+        n => format!("{n} doublon(s) trouvé(s)"),
+    };
+    for pair in pairs {
+        out.emit(Event::Duplicate(pair));
+    }
+    out.emit(Event::Done {
+        summary,
+        can_apply: false,
+    });
+    Ok(())
+}
+
+/// Move the chosen files to duplicates/. Files already gone are skipped.
+pub fn move_to_duplicates(lib: &Library, files: &[PathBuf], out: &Emitter) -> anyhow::Result<()> {
+    std::fs::create_dir_all(lib.duplicates())?;
+    let mut moved = 0;
+    for (i, path) in files.iter().enumerate() {
+        out.emit(Event::Progress {
+            done: i + 1,
+            total: files.len(),
+        });
+        if !path.exists() {
+            continue;
+        }
+        move_file(
+            path,
+            &library::unique_target(&lib.duplicates(), &name(path)),
+        )?;
+        moved += 1;
+    }
+    out.emit(Event::Done {
+        summary: format!("{moved} fichier(s) déplacé(s) dans duplicates/"),
+        can_apply: false,
+    });
+    Ok(())
+}
+
+/// Hash of the decoded audio (mono, 16 kHz, 16-bit), ignoring tags.
+fn audio_hash(ffmpeg: &Path, path: &Path) -> anyhow::Result<[u8; 32]> {
+    let output = tools::command(ffmpeg)
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
+        .output()?;
+    if !output.status.success() {
+        anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    Ok(Sha256::digest(&output.stdout).into())
+}
+
+/// Files whose lengths are within 1 s of each other: the only ones worth decoding.
+fn same_length_groups(lengths: &HashMap<PathBuf, f64>) -> Vec<Vec<&PathBuf>> {
+    let mut sorted: Vec<&PathBuf> = lengths.keys().collect();
+    sorted.sort_by(|a, b| lengths[*a].total_cmp(&lengths[*b]).then(a.cmp(b)));
+    let mut groups: Vec<Vec<&PathBuf>> = Vec::new();
+    for path in sorted {
+        match groups.last_mut() {
+            Some(g) if lengths[path] - lengths[*g.last().unwrap()] <= 1.0 => g.push(path),
+            _ => groups.push(vec![path]),
+        }
+    }
+    groups.retain(|g| g.len() > 1);
+    groups
+}
+
+/// Pairs of files with different keys but mostly the same words and length.
+fn laya_candidates<'a>(
+    files: &[&'a PathBuf],
+    keys: &HashMap<&PathBuf, String>,
+    lengths: &HashMap<PathBuf, f64>,
+) -> Vec<(&'a PathBuf, &'a PathBuf)> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by(|a, b| lengths[*a].total_cmp(&lengths[*b]));
+    let mut pairs = Vec::new();
+    for (i, a) in sorted.iter().enumerate() {
+        for b in &sorted[i + 1..] {
+            if lengths[*b] - lengths[*a] > SAME_LENGTH_S {
+                break;
+            }
+            let (ka, kb) = (&keys[a], &keys[b]);
+            if ka != kb && word_overlap(ka, kb) >= LAYA_MIN_OVERLAP {
+                pairs.push((*a, *b));
+            }
+        }
+    }
+    pairs
+}
+
+fn laya_model() -> String {
+    std::env::var("MUSICDL_LAYA_MODEL").unwrap_or_else(|_| LAYA_MODEL.into())
+}
+
+/// Load Laya, downloading its weights into the Hugging Face cache the first time.
+fn load_laya() -> anyhow::Result<laya::Agent> {
+    laya::agent::parse_dtype("float32")
+        .and_then(|dtype| {
+            laya::Agent::from_pretrained_with(
+                &laya_model(),
+                None,
+                None,
+                laya::AgentBuilder::new().dtype(dtype),
+            )
+        })
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// Download Laya when it is turned on, rather than during the next duplicate scan.
+pub fn fetch_classifier(out: &Emitter) -> anyhow::Result<()> {
+    out.info("Téléchargement du modèle Laya (≈ 840 Mo), puis vérification…");
+    load_laya().map_err(|e| anyhow::anyhow!("Laya indisponible : {e}"))?;
+    out.emit(Event::Done {
+        summary: "Classificateur Laya prêt".into(),
+        can_apply: false,
+    });
+    Ok(())
+}
+
+/// Whether Laya's weights are on this computer: a local folder, or a
+/// snapshot in the Hugging Face cache (`$HF_HUB_CACHE`, `$HF_HOME/hub`,
+/// `~/.cache/huggingface/hub`).
+pub fn classifier_installed() -> bool {
+    let model = laya_model();
+    if Path::new(&model).is_dir() {
+        return true;
+    }
+    let hub = std::env::var_os("HF_HUB_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HF_HOME").map(|h| PathBuf::from(h).join("hub")))
+        .or_else(|| dirs::home_dir().map(|h| h.join(".cache/huggingface/hub")));
+    let Some(hub) = hub else {
+        return false;
+    };
+    let snapshots = hub
+        .join(format!("models--{}", model.replace('/', "--")))
+        .join("snapshots");
+    std::fs::read_dir(snapshots)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|snapshot| snapshot.path().join("model.safetensors").is_file())
+}
+
+/// Ask Laya about each pair; the ones it judges to be the same recording.
+/// If the model can't load (offline...), the scan goes on without it.
+fn judge_with_laya<'a>(
+    pairs: &[(&'a PathBuf, &'a PathBuf)],
+    out: &Emitter,
+) -> Vec<(&'a PathBuf, &'a PathBuf, f64)> {
+    out.info(format!(
+        "Laya : {} paire(s) de titres proches à comparer. Chargement du modèle \
+         (≈ 840 Mo téléchargés la première fois)…",
+        pairs.len()
+    ));
+    let agent = match load_laya() {
+        Ok(agent) => agent,
+        Err(e) => {
+            out.info(format!("Laya indisponible, comparaison ignorée ({e})"));
+            return Vec::new();
+        }
+    };
+    // A choice tells versions apart much better than a yes/no question.
+    let question = json!({
+        "relation": {
+            "type": "choice",
+            "instructions": "How do these two music files relate?",
+            "criteria": [
+                SAME_RECORDING,
+                "different version of the same song (remix, live, edit, extended)",
+                "different songs"
+            ]
+        }
+    });
+    let mut found = Vec::new();
+    for (i, (a, b)) in pairs.iter().enumerate() {
+        out.emit(Event::Progress {
+            done: i + 1,
+            total: pairs.len(),
+        });
+        let state = json!(format!("File A: {}\nFile B: {}", stem(a), stem(b)));
+        let prediction = agent.predict(&state, &question);
+        let Some(answer) = prediction.as_ref().ok().and_then(|p| p.answer("relation")) else {
+            continue;
+        };
+        if answer.choice.as_deref() == Some(SAME_RECORDING) {
+            found.push((*a, *b, answer.probabilities[0]));
+        }
+    }
+    found
+}
+
+/// The copy to keep: one in mp3/ (in a playlist) if any, else the largest.
+fn keeper<'a>(files: &'a [PathBuf], lib: &Library) -> &'a PathBuf {
+    let main = lib.main();
+    files
+        .iter()
+        .max_by_key(|p| {
+            let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            (p.starts_with(&main), size)
+        })
+        .expect("a group has files")
+}
+
+fn spread(group: &[PathBuf], lengths: &HashMap<PathBuf, f64>) -> f64 {
+    let ls = group.iter().map(|p| lengths[p]);
+    ls.clone().fold(f64::MIN, f64::max) - ls.fold(f64::MAX, f64::min)
+}
+
+/// Rename, or copy then delete when moving to another disk.
+fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::rename(from, to).is_err() {
+        std::fs::copy(from, to)?;
+        std::fs::remove_file(from)?;
+    }
+    Ok(())
+}
+
+fn name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::jobs::Msg;
+
+    fn tone(ffmpeg: &Path, path: &Path, freq: u32) {
+        let status = tools::command(ffmpeg)
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("sine=frequency={freq}:duration=3"))
+            .arg("-metadata")
+            .arg(format!("title={}", stem(path)))
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn events(rx: &async_channel::Receiver<Msg>) -> Vec<Event> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|m| match m {
+                Msg::Event(e) => Some(e),
+                Msg::Finished(_) => None,
+            })
+            .collect()
+    }
+
+    /// Needs ffmpeg in the tools folder (installed on first app run).
+    #[test]
+    fn finds_exact_copies_and_moves_only_the_chosen_ones() {
+        let ffmpeg = tools::ffmpeg_path();
+        if !ffmpeg.exists() {
+            eprintln!("skipped: no ffmpeg at {}", ffmpeg.display());
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("musicdl-dedup-{}", std::process::id()));
+        let lib = Library { root: root.clone() };
+        std::fs::create_dir_all(lib.main()).unwrap();
+        std::fs::create_dir_all(lib.unsorted()).unwrap();
+        tone(&ffmpeg, &lib.main().join("A - Song.mp3"), 440);
+        tone(&ffmpeg, &lib.unsorted().join("A - Song (2).mp3"), 440);
+        tone(&ffmpeg, &lib.unsorted().join("B - Other.mp3"), 880);
+
+        let (out, rx) = Emitter::for_test();
+        find_duplicates(&lib, false, &out).unwrap();
+        let pairs: Vec<DuplicatePair> = events(&rx)
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Duplicate(pair) => Some(pair),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].kind, DuplicateKind::Exact);
+        assert_eq!(pairs[0].keep.path, lib.main().join("A - Song.mp3"));
+        assert_eq!(
+            pairs[0].remove.path,
+            lib.unsorted().join("A - Song (2).mp3")
+        );
+        assert!(pairs[0].remove.bytes > 0 && pairs[0].remove.seconds > 2.0);
+        // the scan alone moves nothing
+        assert!(!lib.duplicates().exists());
+
+        let chosen = vec![pairs[0].remove.path.clone(), lib.main().join("gone.mp3")];
+        move_to_duplicates(&lib, &chosen, &out).unwrap();
+        let moved: Vec<_> = std::fs::read_dir(lib.duplicates())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(moved, ["A - Song (2).mp3"]);
+        assert!(lib.unsorted().join("B - Other.mp3").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn laya_only_sees_near_matches_of_the_same_length() {
+        let files: Vec<PathBuf> = [
+            "Artist - Song",
+            "Artist - Song (Radio Edit)",
+            "Artist - Song (Radio Edit) (2)",
+            "Other - Thing",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let lengths: HashMap<PathBuf, f64> = files.iter().map(|p| (p.clone(), 200.0)).collect();
+        let refs: Vec<&PathBuf> = files.iter().collect();
+        let keys: HashMap<&PathBuf, String> =
+            refs.iter().map(|p| (*p, song_key(&stem(p)))).collect();
+        let pairs = laya_candidates(&refs, &keys, &lengths);
+        // the "(2)" copy has the same key as its original: that's the regex's job
+        assert_eq!(pairs.len(), 2);
+        assert!(
+            pairs
+                .iter()
+                .all(|(a, b)| !a.starts_with("Other") && !b.starts_with("Other"))
+        );
+    }
+}
+
+/// Loads the real model (≈ 840 Mo the first time): `cargo test -- --ignored laya`.
+#[cfg(test)]
+mod laya_tests {
+    use super::*;
+    use crate::jobs::Msg;
+
+    #[test]
+    #[ignore]
+    fn laya_tells_versions_apart() {
+        let pairs = [
+            (
+                "Daft Punk - One More Time",
+                "Daft Punk - One More Time (Radio Edit)",
+            ),
+            ("Daft Punk - One More Time", "Daft punk - one more time"),
+            (
+                "Moderat - A New Error",
+                "Moderat - A New Error (Ellen Allien Remix)",
+            ),
+            ("Bicep - Glue", "Bicep - Apricots"),
+        ];
+        let paths: Vec<(PathBuf, PathBuf)> = pairs
+            .iter()
+            .map(|(a, b)| {
+                (
+                    PathBuf::from(format!("{a}.mp3")),
+                    PathBuf::from(format!("{b}.mp3")),
+                )
+            })
+            .collect();
+        let refs: Vec<(&PathBuf, &PathBuf)> = paths.iter().map(|(a, b)| (a, b)).collect();
+        let (out, rx) = Emitter::for_test();
+        let start = std::time::Instant::now();
+        let found = judge_with_laya(&refs, &out);
+        for m in std::iter::from_fn(|| rx.try_recv().ok()) {
+            if let Msg::Event(Event::Info { message }) = m {
+                eprintln!("info: {message}");
+            }
+        }
+        eprintln!("{} pairs in {:?}", pairs.len(), start.elapsed());
+        let found: Vec<(String, String)> =
+            found.iter().map(|(a, b, _)| (stem(a), stem(b))).collect();
+        assert_eq!(
+            found,
+            [(
+                "Daft Punk - One More Time".into(),
+                "Daft punk - one more time".into()
+            )]
+        );
+    }
+}
