@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::titles::clean_query;
+
 const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "m4a", "aiff", "aif", "ogg", "aac", "opus",
 ];
@@ -169,12 +171,14 @@ fn remove_from_list(path: &Path, item: &str) -> io::Result<()> {
     write_list(path, &items)
 }
 
+/// Each line is cleaned up first ([`clean_query`]): track numbers,
+/// timestamps and odd separators go, lines with no song in them are dropped.
 fn append_lines(path: &Path, text: &str) -> io::Result<usize> {
     let mut items = read_list(path);
     let before = items.len();
-    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if !items.iter().any(|i| i == line) {
-            items.push(line.to_string());
+    for line in text.lines().filter_map(clean_query) {
+        if !items.contains(&line) {
+            items.push(line);
         }
     }
     write_list(path, &items)?;
@@ -323,9 +327,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let list = dir.join("list.txt");
         write_list(&list, &["A - B".into()]).unwrap();
-        let added = append_lines(&list, "A - B\n\n  C - D  \r\nhttps://youtu.be/x\n").unwrap();
-        assert_eq!(added, 2);
-        assert_eq!(read_list(&list), ["A - B", "C - D", "https://youtu.be/x"]);
+        let added = append_lines(
+            &list,
+            "A - B\n\n  C - D  \r\nhttps://youtu.be/x\n00:00\n001-a   --- b\n",
+        )
+        .unwrap();
+        assert_eq!(added, 3);
+        assert_eq!(
+            read_list(&list),
+            ["A - B", "C - D", "https://youtu.be/x", "a - b"]
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

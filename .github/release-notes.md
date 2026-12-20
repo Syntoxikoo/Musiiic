@@ -8,6 +8,3 @@ sécurité**, tout en bas, cliquer sur **Ouvrir quand même**. Ensuite, elle s'o
 **Windows** : télécharger le fichier `.exe` et le lancer. Si Windows affiche « Windows a
 protégé votre ordinateur », cliquer sur **Informations complémentaires**, puis
 **Exécuter quand même**.
-
-Rien d'autre à installer : au premier téléchargement, l'app installe elle-même yt-dlp
-et ffmpeg (environ 90 Mo).

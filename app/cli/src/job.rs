@@ -1,0 +1,176 @@
+//! Run a core job in the foreground and print its events: readable lines, or
+//! one JSON object per line with `--json`.
+
+use std::io::{IsTerminal, Write};
+use std::path::Path;
+
+use music_core::dedup::{DuplicateKind, DuplicatePair, SongFile};
+use music_core::jobs::{self, Event, Msg, Task};
+use music_core::library::Library;
+use music_core::settings::Settings;
+use serde_json::{Value, json};
+
+/// What the caller needs once the job has ended well.
+#[derive(Default)]
+pub struct Outcome {
+    pub failed_tracks: usize,
+    pub pairs: Vec<DuplicatePair>,
+    pub can_apply: bool,
+}
+
+/// Run `task` to its end. `Err` holds the job's error message.
+pub fn run(task: Task, lib: &Library, settings: Settings, json: bool) -> anyhow::Result<Outcome> {
+    let rx = jobs::run(task, lib.clone(), settings);
+    let mut printer = Printer::new(&lib.root, json);
+    let mut outcome = Outcome::default();
+    while let Ok(msg) = rx.recv_blocking() {
+        match msg {
+            Msg::Event(event) => {
+                match &event {
+                    Event::TrackFailed { .. } => outcome.failed_tracks += 1,
+                    Event::Duplicate(pair) => outcome.pairs.push(pair.clone()),
+                    Event::Done { can_apply, .. } => outcome.can_apply = *can_apply,
+                    _ => {}
+                }
+                printer.event(&event);
+            }
+            Msg::Finished(result) => {
+                printer.clear_progress();
+                return result.map(|()| outcome).map_err(anyhow::Error::msg);
+            }
+        }
+    }
+    anyhow::bail!("la tâche s'est arrêtée sans répondre")
+}
+
+struct Printer<'a> {
+    root: &'a Path,
+    json: bool,
+    /// Progress goes to stderr, on one line, only when someone is watching.
+    live: bool,
+    progress_shown: bool,
+}
+
+impl<'a> Printer<'a> {
+    fn new(root: &'a Path, json: bool) -> Self {
+        let live = !json && std::io::stderr().is_terminal();
+        Printer {
+            root,
+            json,
+            live,
+            progress_shown: false,
+        }
+    }
+
+    fn event(&mut self, event: &Event) {
+        if self.json {
+            if let Some(value) = to_json(event) {
+                println!("{value}");
+            }
+            return;
+        }
+        match event {
+            Event::TrackProgress { percent } => self.progress(&format!("{percent} %")),
+            Event::Progress { done, total } => self.progress(&format!("{done}/{total}")),
+            other => {
+                if let Some(line) = self.text(other) {
+                    self.clear_progress();
+                    println!("{line}");
+                }
+            }
+        }
+    }
+
+    fn text(&self, event: &Event) -> Option<String> {
+        Some(match event {
+            Event::TrackStart {
+                query,
+                index,
+                total,
+            } => format!("[{index}/{total}] {query}"),
+            Event::TrackDone { file } => format!("    ✓ {file}"),
+            Event::TrackFailed { query, reason } => format!("    ✗ {query} : {reason}"),
+            Event::Duplicate(pair) => format!(
+                "{:<11} garde  {}\n{:<11} copie  {}",
+                kind_label(pair.kind),
+                self.relative(&pair.keep.path),
+                "",
+                self.relative(&pair.remove.path),
+            ),
+            Event::Info { message } => message.clone(),
+            Event::Done { summary, .. } => summary.clone(),
+            Event::Start { .. } | Event::TrackProgress { .. } | Event::Progress { .. } => {
+                return None;
+            }
+        })
+    }
+
+    fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(self.root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    }
+
+    fn progress(&mut self, text: &str) {
+        if self.live {
+            eprint!("\r\x1b[2K  {text}");
+            let _ = std::io::stderr().flush();
+            self.progress_shown = true;
+        }
+    }
+
+    fn clear_progress(&mut self) {
+        if self.progress_shown {
+            eprint!("\r\x1b[2K");
+            self.progress_shown = false;
+        }
+    }
+}
+
+fn kind_label(kind: DuplicateKind) -> String {
+    match kind {
+        DuplicateKind::Exact => "identique".into(),
+        DuplicateKind::SameTitle => "même titre".into(),
+        DuplicateKind::Laya(p) => format!("Laya {:.0} %", p * 100.0),
+    }
+}
+
+/// Progress events are left out: too many lines for an agent to read.
+fn to_json(event: &Event) -> Option<Value> {
+    Some(match event {
+        Event::Start { total } => json!({"event": "start", "total": total}),
+        Event::TrackStart {
+            query,
+            index,
+            total,
+        } => json!({"event": "track_start", "query": query, "index": index, "total": total}),
+        Event::TrackDone { file } => json!({"event": "track_done", "file": file}),
+        Event::TrackFailed { query, reason } => {
+            json!({"event": "track_failed", "query": query, "reason": reason})
+        }
+        Event::Duplicate(pair) => {
+            let (kind, confidence) = match pair.kind {
+                DuplicateKind::Exact => ("exact", None),
+                DuplicateKind::SameTitle => ("same_title", None),
+                DuplicateKind::Laya(p) => ("laya", Some(p)),
+            };
+            json!({
+                "event": "duplicate",
+                "kind": kind,
+                "confidence": confidence,
+                "keep": song_json(&pair.keep),
+                "remove": song_json(&pair.remove),
+            })
+        }
+        Event::Info { message } => json!({"event": "info", "message": message}),
+        Event::Done { summary, can_apply } => {
+            json!({"event": "done", "summary": summary, "can_apply": can_apply})
+        }
+        Event::TrackProgress { .. } | Event::Progress { .. } => return None,
+    })
+}
+
+fn song_json(song: &SongFile) -> Value {
+    json!({"path": song.path, "seconds": song.seconds, "bytes": song.bytes})
+}

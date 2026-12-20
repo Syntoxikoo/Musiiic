@@ -26,11 +26,47 @@ app/gui/src/           MUSIIIC (the app; GPUI Kit: GPUI + gpui-component)
     ui/dedup_review.rs the dialog after a duplicate scan
     ui/job_toast.rs    a running job's progress
     ui/settings_store.rs, ui/theme.rs   the UI's copy of the settings, their look
+app/cli/src/           musiiic-cli (the same work without the window, on top of core)
+    main.rs            commands, settings, status
+    job.rs             runs a job in the foreground, prints its events (text or JSON lines)
 app/gui/build.rs       embeds the icon in the Windows .exe
 app/gui/assets/        app icon: icon-source.png → make_icon.sh → icon.png, .ico, .icns
 ```
 
-`cargo test` in `app/` tests both; `cargo test -p music_core` skips the UI.
+`cargo test` in `app/` tests all three; `cargo test -p music_core` skips the UI.
+
+## Command line
+
+`musiiic-cli` does what the app does without opening it (scripts, Raycast,
+agents). It uses the same song lists, settings and library folder. Install it
+with `cargo install --path app/cli` (into `~/.cargo/bin`). It isn't called
+`musiiic` because macOS ignores case in file names, so it would overwrite
+`target/release/MUSIIIC`.
+
+```
+musiiic-cli add "Artist - Title" [URL …]   add to the list (no argument: one per line on stdin)
+musiiic-cli list [--failed]                 the list, or the failed songs
+musiiic-cli remove <song> [--failed]
+musiiic-cli clear [--failed]
+musiiic-cli retry                           failed songs back into the list
+musiiic-cli download                        download the list
+musiiic-cli dedup [--clean]                 find duplicates; --clean moves the copies to duplicates/
+musiiic-cli sort [--apply]                  Rekordbox playlist sort; a dry run without --apply
+musiiic-cli status                          library, lists, installed tools
+musiiic-cli library [<folder>]              show or change the library folder
+musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-duration,
+                                            unwanted-words (comma-separated), laya (on/off)
+```
+
+- `--json`: one JSON value, or for `download`, `dedup` and `sort` one event
+  per line (`track_start`, `track_done`, `track_failed`, `duplicate`, `info`,
+  `done`); an error is `{"error": …}`.
+- `--library <folder>`: that library for this command only.
+- Exit code: 0 ok, 1 error, 2 a download finished with failures.
+- One job at a time: a job started while another runs, in the app or the
+  command line, stops at once (lock file `job.lock` in the app folder).
+- The open app keeps its own copy of the settings: changes made with `config`
+  reach it at its next start.
 
 ## External pieces
 
@@ -65,8 +101,11 @@ The app keeps its own files in the OS local data folder
 ```
 music_downloader/
     settings.json            written by the Paramètres screen
-    song_to_download.txt     one "Artist - Title" or URL per line
+    song_to_download.txt     one "Artist - Title" or URL per line; pasted lines lose
+                             track numbers ("001-", "1."), timestamps and odd
+                             separators ("---", "–", "|")
     songs_to_redownload.txt  the ones that failed (the reasons are in the toast at the end)
+    job.lock                 held by the running job, so the app and musiiic-cli take turns
     bin/                     yt-dlp and ffmpeg, installed on first use
 ```
 

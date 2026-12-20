@@ -25,6 +25,13 @@ pub fn ffmpeg_path() -> PathBuf {
     dir().join(find_executable("ffmpeg"))
 }
 
+/// Whether yt-dlp and ffmpeg are both installed (else the next download installs them).
+pub fn installed() -> bool {
+    ["yt-dlp", "ffmpeg"]
+        .iter()
+        .all(|name| dir().join(find_executable(name)).is_file())
+}
+
 /// Install whichever of yt-dlp and ffmpeg is missing; returns both paths.
 pub async fn ensure(out: &Emitter) -> anyhow::Result<Libraries> {
     let dir = dir();

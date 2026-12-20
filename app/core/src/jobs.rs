@@ -110,10 +110,20 @@ impl Emitter {
 
 /// Start a job with these settings. Messages arrive on the returned channel,
 /// ending with [`Msg::Finished`].
+///
+/// One job at a time across processes (the app and the command line): a job
+/// that finds another one running ends at once with an error.
 pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Receiver<Msg> {
     let (tx, rx) = async_channel::unbounded();
     let out = Emitter(tx.clone());
     std::thread::spawn(move || {
+        let _lock = match lock() {
+            Ok(lock) => lock,
+            Err(e) => {
+                let _ = tx.send_blocking(Msg::Finished(Err(e)));
+                return;
+            }
+        };
         let result = match task {
             Task::Download => download::download_all(&lib, &settings, &out),
             Task::FindDuplicates => dedup::find_duplicates(&lib, settings.use_classifier, &out),
@@ -124,6 +134,24 @@ pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Recei
         let _ = tx.send_blocking(Msg::Finished(result.map_err(|e| format!("{e:#}"))));
     });
     rx
+}
+
+/// An exclusive lock on `<app folder>/job.lock`, released when the returned
+/// file is dropped or the process ends (so a crash leaves no stale lock).
+/// When the file can't be opened at all, the job runs unlocked.
+fn lock() -> Result<Option<std::fs::File>, String> {
+    let dir = crate::library::app_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let Ok(file) = std::fs::File::create(dir.join("job.lock")) else {
+        return Ok(None);
+    };
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => {
+            Err("Une autre tâche est déjà en cours (dans MUSIIIC ou musiiic-cli)".into())
+        }
+        Err(std::fs::TryLockError::Error(_)) => Ok(None),
+    }
 }
 
 fn sort(lib: &Library, apply: bool, out: &Emitter) -> anyhow::Result<()> {

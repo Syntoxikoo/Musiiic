@@ -14,3 +14,5 @@ mod download;
 mod rekordbox;
 mod titles;
 mod tools;
+
+pub use tools::installed as tools_installed;

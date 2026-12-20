@@ -1,7 +1,8 @@
 # core: everything the app does, no GPUI (compiles and tests without the UI)
 # gui:  the window, on top of core; builds the `MUSIIIC` binary
+# cli:  the same work without the window; builds `musiiic-cli` (scripts, Raycast, agents)
 [workspace]
-members = ["core", "gui"]
+members = ["core", "gui", "cli"]
 resolver = "3"
 
 [workspace.package]
