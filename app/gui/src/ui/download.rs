@@ -26,6 +26,18 @@ impl MusicApp {
             .on_click(
                 cx.listener(|app, _, window, cx| app.start(jobs::Task::Download, window, cx)),
             );
+        // Songs not downloaded yet stay in the list: the next download resumes.
+        let stop = downloading.map(|job| {
+            Button::new("stop")
+                .danger()
+                .label(if job.stopping {
+                    "Arrêt…"
+                } else {
+                    "Arrêter"
+                })
+                .disabled(job.stopping)
+                .on_click(cx.listener(|app, _, _, cx| app.stop(cx)))
+        });
 
         let clear = |id: &'static str, empty: bool, list: List| {
             Button::new(id)
@@ -83,7 +95,7 @@ impl MusicApp {
                             .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
                     ),
             )
-            .child(start)
+            .child(h_flex().gap_3().child(start.flex_1()).children(stop))
             .child(
                 h_flex()
                     .items_start()

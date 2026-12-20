@@ -20,7 +20,8 @@ pub struct Outcome {
 
 /// Run `task` to its end. `Err` holds the job's error message.
 pub fn run(task: Task, lib: &Library, settings: Settings, json: bool) -> anyhow::Result<Outcome> {
-    let rx = jobs::run(task, lib.clone(), settings);
+    // Ctrl-C stops it well enough: each song leaves the list once handled.
+    let (rx, _stop) = jobs::run(task, lib.clone(), settings);
     let mut printer = Printer::new(&lib.root, json);
     let mut outcome = Outcome::default();
     while let Ok(msg) = rx.recv_blocking() {

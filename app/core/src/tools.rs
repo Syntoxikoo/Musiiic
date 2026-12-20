@@ -13,9 +13,9 @@ use crate::jobs::Emitter;
 /// yt-dlp follows YouTube's changes: refresh it when it is older than this.
 const MAX_YT_DLP_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 
-/// `$MUSICDL_TOOLS`, or `<app folder>/bin`.
+/// `$MUSIIIC_TOOLS`, or `<app folder>/bin`.
 pub fn dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("MUSICDL_TOOLS") {
+    if let Some(dir) = std::env::var_os("MUSIIIC_TOOLS") {
         return dir.into();
     }
     crate::library::app_dir().join("bin")

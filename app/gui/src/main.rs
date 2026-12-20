@@ -18,7 +18,7 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("Music Downloader".into()),
+                    title: Some("MUSIIIC".into()),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -46,7 +46,9 @@ fn set_dock_icon() {
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::NSData;
 
-    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
     let data = NSData::with_bytes(include_bytes!("../assets/icon.png"));
     if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
         // SAFETY: on the main thread, with a valid image

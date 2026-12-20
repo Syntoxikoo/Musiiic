@@ -4,11 +4,17 @@
 # @raycast.title Télécharger la liste
 # @raycast.mode compact
 # @raycast.packageName MUSIIIC
-# @raycast.icon ../app/gui/assets/icon.png
+# @raycast.icon icon.png
 # @raycast.description Télécharge la liste en arrière-plan ; une notification annonce la fin
 
-CLI="${MUSIIIC_CLI:-$HOME/.cargo/bin/musiiic-cli}"
-[ -x "$CLI" ] || { echo "musiiic-cli introuvable : cargo install --path app/cli"; exit 1; }
+# $MUSIIIC_CLI, a cargo install, or the one inside MUSIIIC.app
+for CLI in "$MUSIIIC_CLI" "$HOME/.cargo/bin/musiiic-cli" \
+  /Applications/MUSIIIC.app/Contents/MacOS/musiiic-cli \
+  "$HOME/Applications/MUSIIIC.app/Contents/MacOS/musiiic-cli"; do
+  [ -n "$CLI" ] && [ -x "$CLI" ] && break
+  CLI=
+done
+[ -n "$CLI" ] || { echo "musiiic-cli introuvable : installez MUSIIIC dans Applications"; exit 1; }
 count=$("$CLI" list | wc -l | tr -d ' ')
 if [ "$count" -eq 0 ]; then
   echo "Rien à télécharger"

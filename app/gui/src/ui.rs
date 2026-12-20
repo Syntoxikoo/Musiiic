@@ -12,14 +12,16 @@ mod settings_page;
 mod settings_store;
 mod theme;
 
+use gpui_kit::base::StyledExt;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Theme, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _, Theme, WindowExt as _, h_flex,
+    v_flex,
 };
 use gpui_kit::{
-    App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::dedup::DuplicatePair;
 use music_core::jobs::{self, Event, JobKind, Msg};
@@ -55,6 +57,9 @@ struct Job {
     total: usize,
     summary: Option<String>,
     can_apply: bool,
+    stop: jobs::Stop,
+    /// A stop was asked: the job ends after the current song
+    stopping: bool,
     /// Dropping the task would stop listening to the job
     _task: Task<()>,
 }
@@ -132,7 +137,7 @@ impl MusicApp {
         };
 
         let settings = settings_store::get(cx).clone();
-        let rx = jobs::run(task.clone(), self.library.clone(), settings);
+        let (rx, stop) = jobs::run(task.clone(), self.library.clone(), settings);
         let listener = cx.spawn_in(window, async move |this, cx| {
             while let Ok(msg) = rx.recv().await {
                 let alive = this.update_in(cx, |app, window, cx| {
@@ -155,10 +160,21 @@ impl MusicApp {
             total: 0,
             summary: None,
             can_apply: false,
+            stop,
+            stopping: false,
             _task: listener,
         });
         window.push_notification(job_toast::job_toast(cx.entity().downgrade()), cx);
         cx.notify();
+    }
+
+    /// Ask the running job to stop (only the download listens).
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.job.as_mut() {
+            job.stop.stop();
+            job.stopping = true;
+            cx.notify();
+        }
     }
 
     fn on_job(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
@@ -230,28 +246,48 @@ impl MusicApp {
             }
             jobs::Task::Sort { apply: false } if job.can_apply => {
                 let app = cx.entity().downgrade();
+                let details = job.details.clone();
                 Notification::new()
                     .id::<SortToast>()
                     .title(summary)
-                    .message(format!(
-                        "{}\nFermez Rekordbox avant d'appliquer.",
-                        job.details.join("\n")
-                    ))
-                    .action(move |_, _, _| {
+                    // The button goes under the table, not beside it (as `.action`
+                    // would): beside it, it takes half the toast's width.
+                    .content(move |_, _, cx| {
                         let app = app.clone();
-                        Button::new("sort-apply")
+                        let apply = Button::new("sort-apply")
                             .primary()
+                            .small()
                             .label("Appliquer")
                             .on_click(move |_, window, cx| {
                                 let _ = app.update(cx, |app, cx| {
                                     app.start(jobs::Task::Sort { apply: true }, window, cx)
                                 });
-                            })
+                            });
+                        v_flex()
+                            .gap_3()
+                            .child(parse_details(&details, cx))
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(cx.theme().warning)
+                                            .child("Fermez Rekordbox avant d'appliquer."),
+                                    )
+                                    .child(apply),
+                            )
+                            .into_any_element()
                     })
             }
-            jobs::Task::Sort { apply: false } => Notification::info(job.details.join("\n"))
-                .title(summary)
-                .autohide(false),
+            jobs::Task::Sort { apply: false } => {
+                let details = job.details.clone();
+                Notification::new()
+                    .title(summary)
+                    .content(move |_, _, cx| parse_details(&details, cx).into_any_element())
+                    .autohide(false)
+            }
             jobs::Task::Download if !job.failures.is_empty() => {
                 let mut lines = job.failures.iter().take(5).cloned().collect::<Vec<_>>();
                 if job.failures.len() > 5 {
@@ -398,6 +434,72 @@ fn format_size(bytes: u64) -> String {
     } else {
         format!("{:.0} Mo", bytes as f64 / 1e6)
     }
+}
+
+/// The sort's "label : value" lines as a table: muted label, bold value on the right.
+fn parse_details(lines: &[String], cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .mt_1()
+        .gap_1p5()
+        .text_sm()
+        .children(lines.iter().map(|line| {
+            let (label, value) = line.rsplit_once(" : ").unwrap_or((line.as_str(), ""));
+            h_flex()
+                .items_start()
+                .gap_4()
+                .child(
+                    h_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_1()
+                        .text_color(muted)
+                        .children(label_parts(label, cx)),
+                )
+                // never squeezed: the label wraps instead
+                .child(div().flex_none().font_semibold().child(value.to_string()))
+        }))
+}
+
+/// A label's words, with folder names (`in-play/`) as code chips.
+fn label_parts(label: &str, cx: &App) -> Vec<AnyElement> {
+    let mut parts = Vec::new();
+    let mut text = String::new();
+    let flush = |text: &mut String, parts: &mut Vec<AnyElement>| {
+        if !text.is_empty() {
+            parts.push(div().child(std::mem::take(text)).into_any_element());
+        }
+    };
+    for word in label.split_whitespace() {
+        if word.ends_with('/') {
+            flush(&mut text, &mut parts);
+            parts.push(code(word, cx).into_any_element());
+        } else {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
+    }
+    flush(&mut text, &mut parts);
+    parts
+}
+
+/// A path or folder name, set apart like inline code.
+fn code(text: &str, cx: &App) -> Div {
+    let theme = cx.theme();
+    div()
+        .px_1()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .font_family(theme.mono_font_family.clone())
+        .text_xs()
+        .text_color(theme.foreground)
+        .child(text.to_string())
 }
 
 #[cfg(test)]

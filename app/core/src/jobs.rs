@@ -2,6 +2,9 @@
 //! report to the UI through a channel of [`Event`]s.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use crate::dedup::{self, DuplicatePair};
 use crate::library::Library;
@@ -108,14 +111,38 @@ impl Emitter {
     }
 }
 
+/// Asks a running job to stop. Only the download listens: it ends after the
+/// song it is on, which stays in the list, so a later download resumes there.
+#[derive(Debug, Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn requested(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    /// Resolves once a stop is asked.
+    pub(crate) async fn wait(&self) {
+        while !self.requested() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+}
+
 /// Start a job with these settings. Messages arrive on the returned channel,
-/// ending with [`Msg::Finished`].
+/// ending with [`Msg::Finished`]; the [`Stop`] asks the job to end early.
 ///
 /// One job at a time across processes (the app and the command line): a job
 /// that finds another one running ends at once with an error.
-pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Receiver<Msg> {
+pub fn run(task: Task, lib: Library, settings: Settings) -> (async_channel::Receiver<Msg>, Stop) {
     let (tx, rx) = async_channel::unbounded();
     let out = Emitter(tx.clone());
+    let stop = Stop::default();
+    let job_stop = stop.clone();
     std::thread::spawn(move || {
         let _lock = match lock() {
             Ok(lock) => lock,
@@ -125,7 +152,7 @@ pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Recei
             }
         };
         let result = match task {
-            Task::Download => download::download_all(&lib, &settings, &out),
+            Task::Download => download::download_all(&lib, &settings, &job_stop, &out),
             Task::FindDuplicates => dedup::find_duplicates(&lib, settings.use_classifier, &out),
             Task::CleanDuplicates(files) => dedup::move_to_duplicates(&lib, &files, &out),
             Task::Sort { apply } => sort(&lib, apply, &out),
@@ -133,7 +160,7 @@ pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Recei
         };
         let _ = tx.send_blocking(Msg::Finished(result.map_err(|e| format!("{e:#}"))));
     });
-    rx
+    (rx, stop)
 }
 
 /// An exclusive lock on `<app folder>/job.lock`, released when the returned
@@ -159,7 +186,7 @@ fn sort(lib: &Library, apply: bool, out: &Emitter) -> anyhow::Result<()> {
         main: lib.main(),
         unsorted: lib.unsorted(),
         apply,
-        rekordbox_dir: std::env::var_os("MUSICDL_REKORDBOX_DIR").map(PathBuf::from),
+        rekordbox_dir: std::env::var_os("MUSIIIC_REKORDBOX_DIR").map(PathBuf::from),
     };
     let outcome = rekordbox::sort_by_playlist(&opts, &mut |line| out.info(line))?;
     out.emit(Event::Done {

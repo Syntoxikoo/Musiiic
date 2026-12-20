@@ -22,6 +22,12 @@ pub struct Settings {
     pub codec: String,
     /// Ignored by flac and wav.
     pub quality_kbps: u32,
+    /// The browser yt-dlp reads its cookies from (one of `BROWSERS`), so it
+    /// is signed in as you there. Empty: no cookies.
+    pub cookies_browser: String,
+    /// A Netscape cookies.txt for yt-dlp. Set, it wins over `cookies_browser`.
+    /// Empty: none.
+    pub cookies_file: String,
 
     // ---- duplicates
     /// Ask Laya about near-matching titles. Off by default: its model is ≈ 840 MB.
@@ -46,6 +52,8 @@ impl Default for Settings {
             unwanted_words: ["cover", "live", "instrumental"].map(String::from).into(),
             codec: "mp3".into(),
             quality_kbps: 320,
+            cookies_browser: String::new(),
+            cookies_file: String::new(),
             use_classifier: false,
             theme: String::new(),
             font_family: String::new(),
@@ -57,6 +65,10 @@ impl Default for Settings {
 
 pub const CODECS: &[&str] = &["mp3", "m4a", "opus", "flac", "wav"];
 pub const QUALITIES: &[u32] = &[128, 192, 256, 320];
+/// The browsers yt-dlp's `--cookies-from-browser` knows.
+pub const BROWSERS: &[&str] = &[
+    "brave", "chrome", "chromium", "edge", "firefox", "opera", "safari", "vivaldi", "whale",
+];
 
 pub const DEFAULT_ACCENT: &str = "default";
 
@@ -92,6 +104,6 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"quality_kbps": 192}"#).unwrap();
         assert_eq!((s.quality_kbps, s.min_duration_s), (192, 60));
         assert_eq!((s.font_size, s.accent.as_str()), (16, DEFAULT_ACCENT));
-        assert!(s.theme.is_empty());
+        assert!(s.theme.is_empty() && s.cookies_browser.is_empty() && s.cookies_file.is_empty());
     }
 }

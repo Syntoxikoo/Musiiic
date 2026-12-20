@@ -1,4 +1,4 @@
-# Music Downloader
+# MUSIIIC
 
 A small desktop app (macOS, Windows) for downloading batches of songs, cleaning up
 duplicates and sorting the library by Rekordbox playlist. 
@@ -30,6 +30,9 @@ app/cli/src/           musiiic-cli (the same work without the window, on top of 
     main.rs            commands, settings, status
     job.rs             runs a job in the foreground, prints its events (text or JSON lines)
 app/gui/build.rs       embeds the icon in the Windows .exe
+scripts/package-macos.sh       MUSIIIC.app (with musiiic-cli) → MUSIIIC.dmg
+scripts/windows-installer.iss  MUSIIIC-setup.exe (both exes, on the PATH)
+raycast/               Raycast script commands on top of musiiic-cli
 app/gui/assets/        app icon: icon-source.png → make_icon.sh → icon.png, .ico, .icns
 ```
 
@@ -38,10 +41,20 @@ app/gui/assets/        app icon: icon-source.png → make_icon.sh → icon.png, 
 ## Command line
 
 `musiiic-cli` does what the app does without opening it (scripts, Raycast,
-agents). It uses the same song lists, settings and library folder. Install it
-with `cargo install --path app/cli` (into `~/.cargo/bin`). It isn't called
-`musiiic` because macOS ignores case in file names, so it would overwrite
-`target/release/MUSIIIC`.
+agents). It uses the same song lists, settings and library folder. It isn't
+called `musiiic` because macOS ignores case in file names, so it would
+overwrite `target/release/MUSIIIC`.
+
+It ships with the app:
+
+- **macOS**: `scripts/package-macos.sh` puts it in
+  `MUSIIIC.app/Contents/MacOS/musiiic-cli`; **Paramètres → Général → Ligne de
+  commande → Installer** links it into `~/.local/bin` (no password) and says
+  if that folder isn't on the terminal's PATH (`core/src/command_line.rs`).
+- **Windows**: the installer (`scripts/windows-installer.iss`, Inno Setup)
+  puts `MUSIIIC.exe` and `musiiic-cli.exe` in `%LOCALAPPDATA%\Programs\MUSIIIC`
+  and that folder on the user's PATH; the uninstaller takes it off.
+- **From the source**: `cargo install --path app/cli` (into `~/.cargo/bin`).
 
 ```
 musiiic-cli add "Artist - Title" [URL …]   add to the list (no argument: one per line on stdin)
@@ -55,7 +68,10 @@ musiiic-cli sort [--apply]                  Rekordbox playlist sort; a dry run w
 musiiic-cli status                          library, lists, installed tools
 musiiic-cli library [<folder>]              show or change the library folder
 musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-duration,
-                                            unwanted-words (comma-separated), laya (on/off)
+                                            unwanted-words (comma-separated), laya (on/off),
+                                            cookies-browser (chrome, firefox, safari… or none),
+                                            cookies-file (a Netscape cookies.txt path or none;
+                                            wins over cookies-browser)
 ```
 
 - `--json`: one JSON value, or for `download`, `dedup` and `sort` one event
@@ -72,8 +88,8 @@ musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-du
 
 - **yt-dlp** ([crate](https://docs.rs/yt-dlp)): the crate wraps the yt-dlp
   program. On first use it downloads yt-dlp and ffmpeg into the app's data
-  folder (`~/Library/Application Support/music_downloader/bin`,
-  `%LOCALAPPDATA%\music_downloader\bin`, ~90 MB). yt-dlp is refreshed when it
+  folder (`~/Library/Application Support/musiiic/bin`,
+  `%LOCALAPPDATA%\musiiic\bin`, ~90 MB). yt-dlp is refreshed when it
   is older than 14 days, since YouTube changes often. 
 
 - **Laya** ([laya-rs](https://docs.rs/laya-rs)): a local text model,
@@ -89,17 +105,17 @@ musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-du
 3. **Laya** (only when turned on in the settings): titles that differ but share at least half their words, with lengths within 2 s. Laya chooses between *same recording*, *different version
    (remix, live, edit…)* and *different songs*.
 
-The kept file is the one in `mp3/` (in a playlist), else the largest; ⇄ in the
+The kept file is the one in `in-play/` (in a playlist), else the largest; ⇄ in the
 dialog swaps it. Files only ever move to `duplicates/`; nothing is deleted.
 
 ## App folder
 
 The app keeps its own files in the OS local data folder
-(`~/Library/Application Support/music_downloader`, `%LOCALAPPDATA%\music_downloader`;
-`$MUSICDL_DATA` overrides it), so the lists stay the same whichever library is open:
+(`~/Library/Application Support/musiiic`, `%LOCALAPPDATA%\musiiic`;
+`$MUSIIIC_DATA` overrides it), so the lists stay the same whichever library is open:
 
 ```
-music_downloader/
+musiiic/
     settings.json            written by the Paramètres screen
     song_to_download.txt     one "Artist - Title" or URL per line; pasted lines lose
                              track numbers ("001-", "1."), timestamps and odd
@@ -112,11 +128,11 @@ music_downloader/
 ## Library folder
 
 Chosen in the app with **Changer de dossier…**. The choice is saved in the OS config
-folder (`music_downloader/config.json`).
+folder (`musiiic/config.json`).
 
 ```
 <library>/
-    mp3/                     new downloads + songs in a Rekordbox playlist
+    in-play/                 new downloads + songs in a Rekordbox playlist
     unsorted/                songs in no playlist
     duplicates/              copies moved out from the duplicates dialog
 ```

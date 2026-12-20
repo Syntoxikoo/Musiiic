@@ -56,10 +56,11 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
         .iter()
         .filter(|(_, to)| *to == unsorted_dir)
         .count();
+    // One "label : value" fact per line: the app shows them as a table.
+    info(format!("Morceaux dans Rekordbox : {}", contents.len()));
+    info(format!("Playlists : {}", playlist_ids.len()));
     info(format!(
-        "Rekordbox : {} morceaux, {} playlists, {} morceaux dans une playlist",
-        contents.len(),
-        playlist_ids.len(),
+        "Morceaux dans une playlist : {}",
         in_playlist.len()
     ));
     info(format!(
@@ -67,10 +68,10 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
         plan.relink.len()
     ));
     info(format!(
-        "mp3/ → unsorted/ (dans aucune playlist) : {to_unsorted}"
+        "in-play/ → unsorted/ (dans aucune playlist) : {to_unsorted}"
     ));
     info(format!(
-        "unsorted/ → mp3/ (ajoutés à une playlist) : {}",
+        "unsorted/ → in-play/ (ajoutés à une playlist) : {}",
         plan.moves.len() - to_unsorted
     ));
     if !plan.lost.is_empty() {
@@ -345,7 +346,7 @@ mod tests {
     fn missing_database_is_a_french_error() {
         let dir = tempfile::tempdir().unwrap();
         let opts = SortOptions {
-            main: dir.path().join("mp3"),
+            main: dir.path().join("in-play"),
             unsorted: dir.path().join("unsorted"),
             apply: false,
             rekordbox_dir: Some(dir.path().to_path_buf()),
@@ -365,7 +366,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("master.db"), b"not a database").unwrap();
         let opts = SortOptions {
-            main: dir.path().join("mp3"),
+            main: dir.path().join("in-play"),
             unsorted: dir.path().join("unsorted"),
             apply: false,
             rekordbox_dir: Some(dir.path().to_path_buf()),

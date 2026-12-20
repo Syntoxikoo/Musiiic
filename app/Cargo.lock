@@ -5493,7 +5493,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "music_downloader"
+name = "musiiic"
 version = "0.1.0"
 dependencies = [
  "embed-resource",

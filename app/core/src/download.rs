@@ -11,19 +11,31 @@ use anyhow::{Context as _, bail};
 use regex::Regex;
 use yt_dlp::Downloader;
 
-use crate::jobs::{Emitter, Event};
+use crate::jobs::{Emitter, Event, Stop};
 use crate::library::{self, Library, List, file_name};
 use crate::settings::Settings;
 use crate::titles::clean_title;
 use crate::tools;
 
-pub fn download_all(lib: &Library, settings: &Settings, out: &Emitter) -> anyhow::Result<()> {
-    tools::runtime()?.block_on(download_all_async(lib, settings, out))
+pub fn download_all(
+    lib: &Library,
+    settings: &Settings,
+    stop: &Stop,
+    out: &Emitter,
+) -> anyhow::Result<()> {
+    let scratch = std::env::temp_dir().join(format!("musiiic-{}", std::process::id()));
+    // The runtime goes before the scratch folder: a download cut short by a
+    // stop runs on its own task until then.
+    let result = tools::runtime()?.block_on(download_all_async(lib, settings, stop, &scratch, out));
+    let _ = std::fs::remove_dir_all(&scratch);
+    result
 }
 
 async fn download_all_async(
     lib: &Library,
     settings: &Settings,
+    stop: &Stop,
+    scratch: &Path,
     out: &Emitter,
 ) -> anyhow::Result<()> {
     let songs = List::ToDownload.read();
@@ -36,26 +48,43 @@ async fn download_all_async(
         return Ok(());
     }
 
+    // Not cut short by a stop: a half-installed tool would look installed.
     let libraries = tools::ensure(out).await?;
     let ffmpeg = libraries.ffmpeg.clone();
     let main = lib.main();
     std::fs::create_dir_all(&main)?;
-    let scratch = std::env::temp_dir().join(format!("music_downloader-{}", std::process::id()));
-    std::fs::create_dir_all(&scratch)?;
-    let downloader = Downloader::builder(libraries, &scratch)
-        .build()
-        .await
-        .context("yt-dlp n'a pas démarré")?;
+    std::fs::create_dir_all(scratch)?;
+    let mut builder = Downloader::builder(libraries, scratch);
+    // Never both: yt-dlp would save the browser's cookies over the file.
+    if !settings.cookies_file.is_empty() {
+        let file = PathBuf::from(&settings.cookies_file);
+        if !file.is_file() {
+            bail!("fichier de cookies introuvable : {}", file.display());
+        }
+        builder = builder.with_cookies(file);
+    } else if !settings.cookies_browser.is_empty() {
+        builder = builder.with_cookies_from_browser(&settings.cookies_browser);
+    }
+    let downloader = builder.build().await.context("yt-dlp n'a pas démarré")?;
 
-    let (mut ok, mut failed) = (0, 0);
+    let (mut ok, mut failed, mut handled) = (0, 0, 0);
     for (i, query) in songs.iter().enumerate() {
+        if stop.requested() {
+            break;
+        }
         out.emit(Event::TrackStart {
             query: query.clone(),
             index: i + 1,
             total: songs.len(),
         });
-        let result =
-            download_one(&downloader, &ffmpeg, query, settings, &scratch, &main, out).await;
+        // A song cut short stays in the list, to be downloaded next time.
+        let result = tokio::select! {
+            // a song that just finished counts, even with a stop pending
+            biased;
+            result = download_one(&downloader, &ffmpeg, query, settings, scratch, &main, out) => result,
+            () = stop.wait() => break,
+        };
+        handled += 1;
         List::ToDownload.remove(query)?;
         match result {
             Ok(path) => {
@@ -75,9 +104,12 @@ async fn download_all_async(
             }
         }
     }
-    let _ = std::fs::remove_dir_all(&scratch);
+    let mut summary = format!("{ok} téléchargé(s), {failed} échec(s)");
+    if handled < songs.len() {
+        summary = format!("Arrêté : {summary}, {} restant(s)", songs.len() - handled);
+    }
     out.emit(Event::Done {
-        summary: format!("{ok} téléchargé(s), {failed} échec(s)"),
+        summary,
         can_apply: false,
     });
     Ok(())

@@ -141,27 +141,31 @@ mod tests {
 
     #[test]
     fn finds_exact_name_case_insensitively() {
-        let index = index_of(&["/m/mp3/Song.MP3", "/m/mp3/Other.mp3"]);
+        let index = index_of(&["/m/in-play/Song.MP3", "/m/in-play/Other.mp3"]);
         let found = find_file("/old/song.mp3", 0, &index, &mut |_| 0.0);
-        assert_eq!(found, Some(PathBuf::from("/m/mp3/Song.MP3")));
+        assert_eq!(found, Some(PathBuf::from("/m/in-play/Song.MP3")));
     }
 
     #[test]
     fn finds_numbered_variant_and_prefers_exact_name() {
-        let index = index_of(&["/m/u/Song (2).mp3", "/m/mp3/Song.mp3", "/m/u/Song (3).wav"]);
-        let table = [("/m/u/Song (2).mp3", 200.0), ("/m/mp3/Song.mp3", 200.5)];
+        let index = index_of(&[
+            "/m/u/Song (2).mp3",
+            "/m/in-play/Song.mp3",
+            "/m/u/Song (3).wav",
+        ]);
+        let table = [("/m/u/Song (2).mp3", 200.0), ("/m/in-play/Song.mp3", 200.5)];
         let found = find_file("/old/Song.mp3", 200, &index, &mut durations(&table));
-        assert_eq!(found, Some(PathBuf::from("/m/mp3/Song.mp3")));
+        assert_eq!(found, Some(PathBuf::from("/m/in-play/Song.mp3")));
     }
 
     #[test]
     fn duration_tells_same_named_songs_apart() {
-        let index = index_of(&["/m/mp3/Song.mp3", "/m/u/Song (2).mp3"]);
-        let table = [("/m/mp3/Song.mp3", 100.0), ("/m/u/Song (2).mp3", 241.9)];
+        let index = index_of(&["/m/in-play/Song.mp3", "/m/u/Song (2).mp3"]);
+        let table = [("/m/in-play/Song.mp3", 100.0), ("/m/u/Song (2).mp3", 241.9)];
         let found = find_file("/old/Song.mp3", 240, &index, &mut durations(&table));
         assert_eq!(found, Some(PathBuf::from("/m/u/Song (2).mp3")));
 
-        let table = [("/m/mp3/Song.mp3", 100.0), ("/m/u/Song (2).mp3", 242.1)];
+        let table = [("/m/in-play/Song.mp3", 100.0), ("/m/u/Song (2).mp3", 242.1)];
         assert_eq!(
             find_file("/old/Song.mp3", 240, &index, &mut durations(&table)),
             None

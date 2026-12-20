@@ -1,15 +1,15 @@
 //! Where things live: the app's own folder and the music library folder.
 //!
 //! ```text
-//! <app folder>/                ~/Library/Application Support/music_downloader,
-//!                              %LOCALAPPDATA%\music_downloader
+//! <app folder>/                ~/Library/Application Support/musiiic,
+//!                              %LOCALAPPDATA%\musiiic
 //!     settings.json            the app's settings (see settings.rs)
 //!     song_to_download.txt     one search ("Artist - Title") or URL per line
 //!     songs_to_redownload.txt  the ones that failed
 //!     bin/                     yt-dlp and ffmpeg (see tools.rs)
 //!
 //! <library>/
-//!     mp3/                     songs in a Rekordbox playlist (and new downloads)
+//!     in-play/                 songs in a Rekordbox playlist (and new downloads)
 //!     unsorted/                songs in no playlist
 //!     duplicates/              exact duplicates moved out by the duplicate scan
 //! ```
@@ -39,7 +39,7 @@ pub struct Stats {
 }
 
 impl Library {
-    /// The folder chosen last time, or `<Music>/MusicDownloader`.
+    /// The folder chosen last time, or `<Music>/Musiiic`.
     pub fn last_used() -> PathBuf {
         AppConfig::load().library
     }
@@ -63,7 +63,7 @@ impl Library {
     }
 
     pub fn main(&self) -> PathBuf {
-        self.root.join("mp3")
+        self.root.join("in-play")
     }
 
     pub fn unsorted(&self) -> PathBuf {
@@ -74,7 +74,7 @@ impl Library {
         self.root.join("duplicates")
     }
 
-    /// Every audio file in mp3/ and unsorted/, recursively.
+    /// Every audio file in in-play/ and unsorted/, recursively.
     pub fn audio_files(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         for dir in [self.main(), self.unsorted()] {
@@ -95,14 +95,14 @@ impl Library {
 }
 
 /// The app's own folder, the same whatever the library:
-/// `$MUSICDL_DATA`, or `<local data dir>/music_downloader`.
+/// `$MUSIIIC_DATA`, or `<local data dir>/musiiic`.
 pub fn app_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("MUSICDL_DATA") {
+    if let Some(dir) = std::env::var_os("MUSIIIC_DATA") {
         return dir.into();
     }
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("music_downloader")
+        .join("musiiic")
 }
 
 // ---- song lists ------------------------------------------------------------
@@ -290,11 +290,7 @@ struct AppConfig {
 
 impl AppConfig {
     fn path() -> Option<PathBuf> {
-        Some(
-            dirs::config_dir()?
-                .join("music_downloader")
-                .join("config.json"),
-        )
+        Some(dirs::config_dir()?.join("musiiic").join("config.json"))
     }
 
     fn load() -> Self {
@@ -305,7 +301,7 @@ impl AppConfig {
                 library: dirs::audio_dir()
                     .or_else(dirs::home_dir)
                     .unwrap_or_default()
-                    .join("MusicDownloader"),
+                    .join("Musiiic"),
             })
     }
 
@@ -323,7 +319,7 @@ mod tests {
 
     #[test]
     fn append_skips_blanks_and_songs_already_listed() {
-        let dir = std::env::temp_dir().join(format!("musicdl-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("musiiic-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let list = dir.join("list.txt");
         write_list(&list, &["A - B".into()]).unwrap();
@@ -342,7 +338,7 @@ mod tests {
 
     #[test]
     fn lists_keep_songs_added_meanwhile() {
-        let dir = std::env::temp_dir().join(format!("musicdl-list-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("musiiic-list-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let list = dir.join("list.txt");
         write_list(&list, &["a".into(), "b".into()]).unwrap();

@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use music_core::jobs::Task;
 use music_core::library::{self, Library, List};
-use music_core::settings::{CODECS, QUALITIES, Settings};
+use music_core::settings::{BROWSERS, CODECS, QUALITIES, Settings};
 use music_core::{dedup, tools_installed};
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ enum Command {
         #[arg(long)]
         clean: bool,
     },
-    /// Ranger mp3/ et unsorted/ selon les playlists Rekordbox (simulation sans --apply)
+    /// Ranger in-play/ et unsorted/ selon les playlists Rekordbox (simulation sans --apply)
     Sort {
         /// Déplacer les fichiers (Rekordbox doit être fermé)
         #[arg(long)]
@@ -82,7 +82,8 @@ enum Command {
     /// Afficher ou changer les réglages de téléchargement et de doublons
     Config {
         key: Option<Key>,
-        /// La nouvelle valeur (unwanted-words : séparés par des virgules ; laya : on/off)
+        /// La nouvelle valeur (unwanted-words : séparés par des virgules ; laya : on/off ;
+        /// cookies-browser : chrome, firefox, safari… ou none ; cookies-file : un chemin ou none)
         value: Option<String>,
     },
 }
@@ -96,15 +97,19 @@ enum Key {
     MaxDuration,
     UnwantedWords,
     Laya,
+    CookiesBrowser,
+    CookiesFile,
 }
 
-const KEYS: [Key; 6] = [
+const KEYS: [Key; 8] = [
     Key::Codec,
     Key::Quality,
     Key::MinDuration,
     Key::MaxDuration,
     Key::UnwantedWords,
     Key::Laya,
+    Key::CookiesBrowser,
+    Key::CookiesFile,
 ];
 
 fn main() -> ExitCode {
@@ -140,7 +145,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Add { songs } => {
             let text = if songs.is_empty() {
                 if std::io::stdin().is_terminal() {
-                    bail!("rien à ajouter : donnez des morceaux en argument ou sur l'entrée standard");
+                    bail!(
+                        "rien à ajouter : donnez des morceaux en argument ou sur l'entrée standard"
+                    );
                 }
                 let mut text = String::new();
                 std::io::stdin().read_to_string(&mut text)?;
@@ -226,10 +233,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
                 None => lib,
             };
-            print(
-                lib.root.display().to_string(),
-                json!({"library": lib.root}),
-            );
+            print(lib.root.display().to_string(), json!({"library": lib.root}));
         }
         Command::Config { key, value } => config(key, value, json)?,
     }
@@ -237,7 +241,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
 }
 
 fn list(failed: bool) -> List {
-    if failed { List::Failed } else { List::ToDownload }
+    if failed {
+        List::Failed
+    } else {
+        List::ToDownload
+    }
 }
 
 fn status(lib: &Library, json: bool) {
@@ -264,7 +272,7 @@ fn status(lib: &Library, json: bool) {
     let yes_no = |b: bool| if b { "oui" } else { "non (au premier usage)" };
     println!("Bibliothèque   {}", lib.root.display());
     println!(
-        "               {} morceaux, {} ({} dans mp3/, {} non rangés)",
+        "               {} morceaux, {} ({} dans in-play/, {} non rangés)",
         stats.in_playlists + stats.unsorted,
         format_size(stats.bytes),
         stats.in_playlists,
@@ -295,10 +303,8 @@ fn config(key: Option<Key>, value: Option<String>, json: bool) -> anyhow::Result
     let mut settings = Settings::load();
     let Some(key) = key else {
         if json {
-            let all: serde_json::Map<String, Value> = KEYS
-                .iter()
-                .map(|&k| (name(k), get(&settings, k)))
-                .collect();
+            let all: serde_json::Map<String, Value> =
+                KEYS.iter().map(|&k| (name(k), get(&settings, k))).collect();
             println!("{}", Value::Object(all));
         } else {
             for k in KEYS {
@@ -332,6 +338,8 @@ fn get(s: &Settings, key: Key) -> Value {
         Key::MaxDuration => json!(s.max_duration_s),
         Key::UnwantedWords => json!(s.unwanted_words),
         Key::Laya => json!(s.use_classifier),
+        Key::CookiesBrowser => json!(s.cookies_browser),
+        Key::CookiesFile => json!(s.cookies_file),
     }
 }
 
@@ -360,15 +368,26 @@ fn set(s: &mut Settings, key: Key, value: &str) -> anyhow::Result<()> {
         Key::Codec => {
             let codec = value.to_lowercase();
             if !CODECS.contains(&codec.as_str()) {
-                bail!("codec inconnu « {value} » (au choix : {})", CODECS.join(", "));
+                bail!(
+                    "codec inconnu « {value} » (au choix : {})",
+                    CODECS.join(", ")
+                );
             }
             s.codec = codec;
         }
         Key::Quality => {
-            let kbps: u32 = value.trim_end_matches("kbps").trim().parse().ok().unwrap_or(0);
+            let kbps: u32 = value
+                .trim_end_matches("kbps")
+                .trim()
+                .parse()
+                .ok()
+                .unwrap_or(0);
             if !QUALITIES.contains(&kbps) {
                 let choices: Vec<String> = QUALITIES.iter().map(u32::to_string).collect();
-                bail!("qualité « {value} » impossible (au choix : {} kbps)", choices.join(", "));
+                bail!(
+                    "qualité « {value} » impossible (au choix : {} kbps)",
+                    choices.join(", ")
+                );
             }
             s.quality_kbps = kbps;
         }
@@ -387,6 +406,28 @@ fn set(s: &mut Settings, key: Key, value: &str) -> anyhow::Result<()> {
                 "on" | "true" | "oui" | "1" => true,
                 "off" | "false" | "non" | "0" => false,
                 _ => bail!("« {value} » : on ou off"),
+            };
+        }
+        Key::CookiesBrowser => {
+            let browser = value.to_lowercase();
+            s.cookies_browser = match browser.as_str() {
+                "" | "none" | "off" | "aucun" => String::new(),
+                b if BROWSERS.contains(&b) => browser,
+                _ => bail!(
+                    "navigateur inconnu « {value} » (au choix : {} ou none)",
+                    BROWSERS.join(", ")
+                ),
+            };
+        }
+        Key::CookiesFile => {
+            s.cookies_file = match value.to_lowercase().as_str() {
+                "" | "none" | "off" | "aucun" => String::new(),
+                _ => std::fs::canonicalize(value)
+                    .ok()
+                    .filter(|p| p.is_file())
+                    .with_context(|| format!("« {value} » : fichier introuvable"))?
+                    .display()
+                    .to_string(),
             };
         }
     }
@@ -419,6 +460,22 @@ mod tests {
         assert!(set(&mut s, Key::Quality, "200").is_err());
         assert!(set(&mut s, Key::MinDuration, "900").is_err());
         assert!(set(&mut s, Key::Laya, "maybe").is_err());
+
+        let mut s = Settings::default();
+        set(&mut s, Key::CookiesBrowser, "Firefox").unwrap();
+        assert_eq!(s.cookies_browser, "firefox");
+        set(&mut s, Key::CookiesBrowser, "none").unwrap();
+        assert!(s.cookies_browser.is_empty());
+        assert!(set(&mut s, Key::CookiesBrowser, "netscape").is_err());
+
+        let file = std::env::temp_dir().join("musiiic-test-cookies.txt");
+        std::fs::write(&file, "# Netscape HTTP Cookie File\n").unwrap();
+        set(&mut s, Key::CookiesFile, file.to_str().unwrap()).unwrap();
+        assert!(std::path::Path::new(&s.cookies_file).is_absolute());
+        set(&mut s, Key::CookiesFile, "none").unwrap();
+        assert!(s.cookies_file.is_empty());
+        assert!(set(&mut s, Key::CookiesFile, "/nowhere/cookies.txt").is_err());
+        let _ = std::fs::remove_file(file);
     }
 
     #[test]
@@ -426,7 +483,16 @@ mod tests {
         let names: Vec<String> = KEYS.iter().map(|&k| name(k)).collect();
         assert_eq!(
             names,
-            ["codec", "quality", "min-duration", "max-duration", "unwanted-words", "laya"]
+            [
+                "codec",
+                "quality",
+                "min-duration",
+                "max-duration",
+                "unwanted-words",
+                "laya",
+                "cookies-browser",
+                "cookies-file"
+            ]
         );
     }
 

@@ -1,4 +1,4 @@
-# Build MUSIIIC for macOS (.dmg) and Windows (.exe).
+# Build MUSIIIC for macOS (.dmg) and Windows (setup .exe); both carry musiiic-cli.
 # - push to main: the files are attached to the run (Actions tab → the run → Artifacts)
 # - push a tag vX.Y.Z (the version in app/Cargo.toml): also published as a GitHub Release
 name: Build
@@ -30,7 +30,7 @@ jobs:
             file: MUSIIIC.dmg
           - name: Windows
             os: windows-latest
-            file: MUSIIIC.exe
+            file: MUSIIIC-setup.exe
     defaults:
       run:
         working-directory: app
@@ -57,12 +57,19 @@ jobs:
       - name: Package (macOS)
         if: runner.os == 'macOS'
         run: |
-          version=$(cargo pkgid -p music_downloader | sed 's/.*@//')
+          version=$(cargo pkgid -p musiiic | sed 's/.*@//')
           ../scripts/package-macos.sh target/release/MUSIIIC "$version" ../dist
 
+      # Inno Setup: MUSIIIC.exe + musiiic-cli.exe, on the user's PATH
       - name: Package (Windows)
         if: runner.os == 'Windows'
-        run: mkdir -p ../dist && cp target/release/MUSIIIC.exe ../dist/
+        shell: pwsh
+        run: |
+          $version = (cargo pkgid -p musiiic) -replace '.*@', ''
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $dist = New-Item -ItemType Directory -Force (Join-Path $PWD '..\dist')
+          & $iscc "/DVersion=$version" "/DBinDir=$PWD\target\release" "/O$dist" ..\scripts\windows-installer.iss
 
       # one file, not zipped: what you download is the .dmg or .exe itself
       - uses: actions/upload-artifact@v7
@@ -97,7 +104,7 @@ jobs:
             exit 1
           fi
           mv dist/MUSIIIC.dmg "dist/MUSIIIC-$version-mac.dmg"
-          mv dist/MUSIIIC.exe "dist/MUSIIIC-$version-windows.exe"
+          mv dist/MUSIIIC-setup.exe "dist/MUSIIIC-$version-windows-setup.exe"
           gh release create "$TAG" dist/* \
             --title "MUSIIIC $version" \
             --notes-file .github/release-notes.md \

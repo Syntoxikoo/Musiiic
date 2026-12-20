@@ -75,7 +75,7 @@ impl MusicApp {
                             .w_full()
                             .gap_2()
                             .child(series_line(
-                                "Dans une playlist (mp3/)",
+                                "Dans une playlist (in-play/)",
                                 stats.in_playlists,
                                 sorted_color,
                                 theme.muted_foreground,
@@ -103,7 +103,7 @@ impl MusicApp {
 }
 
 /// The donut's colours, from the theme's main colour (or the one chosen in
-/// the settings): solid for mp3/, faded for unsorted/. They differ in
+/// the settings): solid for in-play/, faded for unsorted/. They differ in
 /// lightness, not hue, so they stay apart for colour-blind eyes too.
 fn donut_colors(cx: &App) -> (Hsla, Hsla) {
     let primary = cx.theme().primary;
@@ -126,7 +126,7 @@ fn percent(part: usize, total: usize) -> usize {
     }
 }
 
-/// mp3/ against unsorted/, with the sorted share in the hole.
+/// in-play/ against unsorted/, with the sorted share in the hole.
 fn library_donut(stats: &Stats, cx: &App) -> Div {
     let theme = cx.theme();
     let total = stats.in_playlists + stats.unsorted;

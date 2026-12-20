@@ -1,10 +1,9 @@
 [package]
-name = "music_downloader"
+name = "musiiic"
 version.workspace = true
 edition.workspace = true
 
-# The app's file name: CI uploads target/release/MUSIIIC(.exe). The data folders
-# keep the name music_downloader, so settings and tools survive the rename.
+# The app's file name: CI uploads target/release/MUSIIIC(.exe).
 [[bin]]
 name = "MUSIIIC"
 path = "src/main.rs"

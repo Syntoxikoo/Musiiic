@@ -27,7 +27,7 @@ const SAME_LENGTH_S: f64 = 2.0;
 const LAYA_MIN_OVERLAP: f32 = 0.5;
 /// The Laya answer that makes two files a likely duplicate.
 const SAME_RECORDING: &str = "same recording";
-/// Hub id or local folder; override with $MUSICDL_LAYA_MODEL.
+/// Hub id or local folder; override with $MUSIIIC_LAYA_MODEL.
 const LAYA_MODEL: &str = "convaiinnovations/laya";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,7 +235,7 @@ fn laya_candidates<'a>(
 }
 
 fn laya_model() -> String {
-    std::env::var("MUSICDL_LAYA_MODEL").unwrap_or_else(|_| LAYA_MODEL.into())
+    std::env::var("MUSIIIC_LAYA_MODEL").unwrap_or_else(|_| LAYA_MODEL.into())
 }
 
 /// Load Laya, downloading its weights into the Hugging Face cache the first time.
@@ -336,7 +336,7 @@ fn judge_with_laya<'a>(
     found
 }
 
-/// The copy to keep: one in mp3/ (in a playlist) if any, else the largest.
+/// The copy to keep: one in in-play/ (in a playlist) if any, else the largest.
 fn keeper<'a>(files: &'a [PathBuf], lib: &Library) -> &'a PathBuf {
     let main = lib.main();
     files
@@ -393,7 +393,7 @@ mod tests {
             eprintln!("skipped: no ffmpeg at {}", ffmpeg.display());
             return;
         }
-        let root = std::env::temp_dir().join(format!("musicdl-dedup-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("musiiic-dedup-{}", std::process::id()));
         let lib = Library { root: root.clone() };
         std::fs::create_dir_all(lib.main()).unwrap();
         std::fs::create_dir_all(lib.unsorted()).unwrap();
@@ -458,7 +458,6 @@ mod tests {
     }
 }
 
-/// Loads the real model (≈ 840 Mo the first time): `cargo test -- --ignored laya`.
 #[cfg(test)]
 mod laya_tests {
     use super::*;

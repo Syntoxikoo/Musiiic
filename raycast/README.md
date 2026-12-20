@@ -4,11 +4,13 @@ Script commands for [Raycast](https://raycast.com) on top of `musiiic-cli`.
 
 ## Install
 
-1. `cargo install --path app/cli` (puts `musiiic-cli` in `~/.cargo/bin`).
+1. Install MUSIIIC in Applications (the app carries `musiiic-cli`), or
+   `cargo install --path app/cli` from the source.
 2. Raycast → Settings → Extensions → **+** → *Add Script Directory* → this folder.
 
-Raycast runs scripts without your shell's PATH: they look for
-`~/.cargo/bin/musiiic-cli`, or `$MUSIIIC_CLI` when it is set.
+Raycast runs scripts without your shell's PATH: they use the first of
+`$MUSIIIC_CLI`, `~/.cargo/bin/musiiic-cli`, and `musiiic-cli` inside
+`/Applications/MUSIIIC.app` or `~/Applications/MUSIIIC.app`.
 
 ## Commands
 
