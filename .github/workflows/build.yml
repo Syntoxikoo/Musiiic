@@ -1,10 +1,12 @@
-# Build the app for macOS and Windows on every push to main.
-# The binaries are attached to the run (Actions tab → the run → Artifacts).
+# Build MUSIIIC for macOS (.dmg) and Windows (.exe).
+# - push to main: the files are attached to the run (Actions tab → the run → Artifacts)
+# - push a tag vX.Y.Z (the version in app/Cargo.toml): also published as a GitHub Release
 name: Build
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   workflow_dispatch: # "Run workflow" button in the Actions tab
 
 concurrency:
@@ -25,15 +27,14 @@ jobs:
         include:
           - name: macOS (Apple Silicon)
             os: macos-latest
-            exe: MUSIIIC
-            artifact: MUSIIIC-macos-arm64
+            file: MUSIIIC.dmg
           - name: Windows
             os: windows-latest
-            exe: MUSIIIC.exe
-            artifact: MUSIIIC-windows-x64
+            file: MUSIIIC.exe
     defaults:
       run:
         working-directory: app
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -48,13 +49,56 @@ jobs:
         uses: ilammy/setup-nasm@v1
 
       - name: Test
-        run: cargo test --release
+        run: cargo test --workspace --release
 
       - name: Build
         run: cargo build --release
 
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          version=$(cargo pkgid -p music_downloader | sed 's/.*@//')
+          ../scripts/package-macos.sh target/release/MUSIIIC "$version" ../dist
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        run: mkdir -p ../dist && cp target/release/MUSIIIC.exe ../dist/
+
+      # one file, not zipped: what you download is the .dmg or .exe itself
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
-          path: app/target/release/${{ matrix.exe }}
+          path: dist/${{ matrix.file }}
+          archive: false
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#v}
+          cargo_version=$(grep -m1 '^version' app/Cargo.toml | cut -d'"' -f2)
+          if [ "$version" != "$cargo_version" ]; then
+            echo "::error::tag $TAG but app/Cargo.toml says $cargo_version"
+            exit 1
+          fi
+          mv dist/MUSIIIC.dmg "dist/MUSIIIC-$version-mac.dmg"
+          mv dist/MUSIIIC.exe "dist/MUSIIIC-$version-windows.exe"
+          gh release create "$TAG" dist/* \
+            --title "MUSIIIC $version" \
+            --notes-file .github/release-notes.md \
+            --generate-notes
