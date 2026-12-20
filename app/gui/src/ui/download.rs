@@ -1,0 +1,167 @@
+//! The Download screen: paste songs, start the downloads, see both lists.
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::text::TextView;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
+use gpui_kit::{AnyElement, App, Context, Div, ParentElement as _, Styled as _, div, prelude::*};
+use music_core::jobs::{self, JobKind};
+use music_core::library::{self, List};
+
+use super::{MusicApp, Screen, card};
+
+impl MusicApp {
+    pub(super) fn download(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.job.is_some();
+        let downloading = self.job.as_ref().filter(|j| j.kind() == JobKind::Download);
+        let current = downloading.map(|j| j.line.clone());
+
+        let start = Button::new("start")
+            .primary()
+            .label(match downloading {
+                Some(job) => format!("Téléchargement {}/{}…", job.done + 1, job.total.max(1)),
+                None => "Procéder au téléchargement".into(),
+            })
+            .loading(downloading.is_some())
+            .disabled(busy || self.to_download.is_empty())
+            .on_click(
+                cx.listener(|app, _, window, cx| app.start(jobs::Task::Download, window, cx)),
+            );
+
+        let clear = |id: &'static str, empty: bool, list: List| {
+            Button::new(id)
+                .ghost()
+                .label("Vider")
+                .disabled(busy || empty)
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    if app.job.is_none() {
+                        app.change_lists(|| list.clear(), window, cx);
+                    }
+                }))
+        };
+        let todo_footer = h_flex()
+            .justify_end()
+            .child(clear(
+                "clear-todo",
+                self.to_download.is_empty(),
+                List::ToDownload,
+            ))
+            .into_any_element();
+        let failed_footer = h_flex()
+            .justify_end()
+            .gap_2()
+            .when(!self.failed.is_empty(), |d| {
+                d.child(
+                    Button::new("retry")
+                        .outline()
+                        .label("Tout remettre à télécharger")
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            if app.job.is_none() {
+                                app.change_lists(library::retry_failed, window, cx);
+                            }
+                        })),
+                )
+            })
+            .child(clear("clear-failed", self.failed.is_empty(), List::Failed))
+            .into_any_element();
+
+        v_flex()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("back")
+                            .ghost()
+                            .label("← Retour")
+                            .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
+                    )
+                    .child(
+                        Button::new("paste")
+                            .flex_1()
+                            .label("Coller du presse-papier")
+                            .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
+                    ),
+            )
+            .child(start)
+            .child(
+                h_flex()
+                    .items_start()
+                    .gap_3()
+                    .flex_1()
+                    .min_h_0()
+                    .child(song_list(
+                        "todo",
+                        format!("À télécharger ({})", self.to_download.len()),
+                        &self.to_download,
+                        current.as_deref(),
+                        Some(todo_footer),
+                        cx,
+                    ))
+                    .child(song_list(
+                        "failed",
+                        format!("Échec du téléchargement ({})", self.failed.len()),
+                        &self.failed,
+                        None,
+                        Some(failed_footer),
+                        cx,
+                    )),
+            )
+    }
+}
+
+fn song_list(
+    id: &'static str,
+    title: String,
+    songs: &[String],
+    current: Option<&str>,
+    footer: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    card(cx)
+        .flex_1()
+        .h_full()
+        .gap_2()
+        .child(
+            div()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(title),
+        )
+        .child(
+            TextView::markdown(id, songs_markdown(songs, current))
+                .flex_1()
+                .min_h_0()
+                .scrollable(true)
+                .selectable(true),
+        )
+        .children(footer)
+}
+
+/// One bullet per song; the one downloading now is in bold.
+fn songs_markdown(songs: &[String], current: Option<&str>) -> String {
+    songs
+        .iter()
+        .map(|song| {
+            let text = escape_markdown(song);
+            if current == Some(song.as_str()) {
+                format!("- **{text}**\n")
+            } else {
+                format!("- {text}\n")
+            }
+        })
+        .collect()
+}
+
+/// Song names can hold `*`, `_`, `[`, `#`…: escape them so they show as typed.
+fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}

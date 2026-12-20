@@ -28,6 +28,9 @@ pub struct Settings {
     pub use_classifier: bool,
 
     // ---- interface
+    /// The name of a gpui-kit theme. Empty: the default light or dark one,
+    /// following the system.
+    pub theme: String,
     /// Empty: the system font.
     pub font_family: String,
     pub font_size: u32,
@@ -44,6 +47,7 @@ impl Default for Settings {
             codec: "mp3".into(),
             quality_kbps: 320,
             use_classifier: false,
+            theme: String::new(),
             font_family: String::new(),
             font_size: 16,
             accent: DEFAULT_ACCENT.into(),
@@ -88,5 +92,6 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"quality_kbps": 192}"#).unwrap();
         assert_eq!((s.quality_kbps, s.min_duration_s), (192, 60));
         assert_eq!((s.font_size, s.accent.as_str()), (16, DEFAULT_ACCENT));
+        assert!(s.theme.is_empty());
     }
 }

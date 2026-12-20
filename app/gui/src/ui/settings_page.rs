@@ -1,5 +1,5 @@
 //! The Paramètres screen, built with gpui-kit's Settings: a Téléchargement
-//! page (search filters, file format) and a Général page (font, main colour,
+//! page (search filters, file format) and a Général page (theme, font, main colour,
 //! the optional Laya classifier).
 
 use std::sync::OnceLock;
@@ -12,7 +12,7 @@ use gpui_kit::component::setting::{
 use gpui_kit::component::switch::Switch;
 
 use super::settings_store;
-use super::theme::ACCENTS;
+use super::theme::{ACCENTS, theme_options};
 use super::*;
 use music_core::dedup;
 use music_core::settings::{CODECS, QUALITIES, Settings};
@@ -219,6 +219,20 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
         .group(
             SettingGroup::new()
                 .title("Apparence")
+                .item(
+                    SettingItem::new(
+                        "Thème",
+                        SettingField::scrollable_dropdown(
+                            theme_options(cx),
+                            |cx| settings_store::get(cx).theme.clone().into(),
+                            |name: SharedString, cx| {
+                                settings_store::update(cx, |s| s.theme = name.to_string())
+                            },
+                        )
+                        .default_value(defaults.theme),
+                    )
+                    .description("Les thèmes intégrés de gpui-kit, clairs puis sombres."),
+                )
                 .item(SettingItem::new(
                     "Police",
                     SettingField::scrollable_dropdown(

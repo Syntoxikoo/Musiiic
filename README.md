@@ -18,7 +18,7 @@ app/core/src/          music_core (library)
     settings.rs        the app's settings (settings.json)
     tools.rs           yt-dlp and ffmpeg binaries, installed on first use
 app/gui/src/           music_downloader (the app; GPUI Kit: GPUI + gpui-component)
-    main.rs            window
+    main.rs            window, Dock icon (macOS)
     ui.rs              app state, jobs, actions, screen switching
     ui/home.rs         Home screen: job buttons, library card
     ui/download.rs     Download screen: song lists
@@ -26,6 +26,8 @@ app/gui/src/           music_downloader (the app; GPUI Kit: GPUI + gpui-componen
     ui/dedup_review.rs the dialog after a duplicate scan
     ui/job_toast.rs    a running job's progress
     ui/settings_store.rs, ui/theme.rs   the UI's copy of the settings, their look
+app/gui/build.rs       embeds the icon in the Windows .exe
+app/gui/assets/        app icon: icon-source.png → make_icon.sh → icon.png, .ico, .icns
 ```
 
 `cargo test` in `app/` tests both; `cargo test -p music_core` skips the UI.

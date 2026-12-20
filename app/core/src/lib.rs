@@ -1,0 +1,16 @@
+//! Everything the app does, without its window: download songs, find
+//! duplicates, sort the library by Rekordbox playlist.
+//!
+//! The UI starts work with [`jobs::run`] and listens to its [`jobs::Event`]s;
+//! it reads and changes the song lists and settings through [`library`] and
+//! [`settings`]. Nothing here depends on GPUI.
+
+pub mod dedup;
+pub mod jobs;
+pub mod library;
+pub mod settings;
+
+mod download;
+mod rekordbox;
+mod titles;
+mod tools;

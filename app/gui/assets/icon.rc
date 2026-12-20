@@ -1,0 +1,2 @@
+// Windows: the exe icon. GPUI also loads icon 1 for the window and the taskbar.
+1 ICON "icon.ico"

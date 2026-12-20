@@ -11,6 +11,7 @@ fn main() {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
+            set_dock_icon();
             gpui_kit::init(cx); // first: themes and components
             ui::init(cx); // then the settings: font and main colour over the theme
             let bounds = Bounds::centered(None, size(px(980.), px(660.)), cx);
@@ -36,3 +37,22 @@ fn main() {
             cx.activate(true);
         });
 }
+
+/// A bare binary has no bundle to take an icon from: give the Dock ours.
+/// (Windows: the icon is in the .exe, see build.rs.)
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::{AnyThread as _, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let data = NSData::with_bytes(include_bytes!("../assets/icon.png"));
+    if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
+        // SAFETY: on the main thread, with a valid image
+        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_dock_icon() {}

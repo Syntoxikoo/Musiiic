@@ -15,11 +15,11 @@ mod theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, WindowExt as _, h_flex, v_flex,
+    ActiveTheme as _, Disableable as _, IconName, Theme, WindowExt as _, h_flex, v_flex,
 };
 use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
-    Task, WeakEntity, Window, div, prelude::*, px,
+    Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::dedup::DuplicatePair;
 use music_core::jobs::{self, Event, JobKind, Msg};
@@ -74,6 +74,8 @@ pub struct MusicApp {
     job: Option<Job>,
     /// Pairs reported by the running duplicate scan
     found: Vec<DuplicatePair>,
+    /// Light or dark with the system, while no theme is chosen
+    _appearance: Subscription,
 }
 
 impl MusicApp {
@@ -87,6 +89,11 @@ impl MusicApp {
             failed: vec![],
             job: None,
             found: vec![],
+            _appearance: cx.observe_window_appearance(window, |_, window, cx| {
+                if settings_store::get(cx).theme.is_empty() {
+                    Theme::sync_system_appearance(Some(window), cx);
+                }
+            }),
         };
         app.reload();
         if !errors.is_empty() {
