@@ -25,12 +25,12 @@ jobs:
         include:
           - name: macOS (Apple Silicon)
             os: macos-latest
-            exe: music_downloader
-            artifact: music_downloader-macos-arm64
+            exe: MUSIIIC
+            artifact: MUSIIIC-macos-arm64
           - name: Windows
             os: windows-latest
-            exe: music_downloader.exe
-            artifact: music_downloader-windows-x64
+            exe: MUSIIIC.exe
+            artifact: MUSIIIC-windows-x64
     defaults:
       run:
         working-directory: app

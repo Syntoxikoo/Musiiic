@@ -17,7 +17,7 @@ app/core/src/          music_core (library)
     library.rs         app and library folder layout, song lists, file helpers
     settings.rs        the app's settings (settings.json)
     tools.rs           yt-dlp and ffmpeg binaries, installed on first use
-app/gui/src/           music_downloader (the app; GPUI Kit: GPUI + gpui-component)
+app/gui/src/           MUSIIIC (the app; GPUI Kit: GPUI + gpui-component)
     main.rs            window, Dock icon (macOS)
     ui.rs              app state, jobs, actions, screen switching
     ui/home.rs         Home screen: job buttons, library card

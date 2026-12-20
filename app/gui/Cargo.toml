@@ -1,8 +1,13 @@
 [package]
-# the binary keeps this name: CI uploads target/release/music_downloader
 name = "music_downloader"
 version.workspace = true
 edition.workspace = true
+
+# The app's file name: CI uploads target/release/MUSIIIC(.exe). The data folders
+# keep the name music_downloader, so settings and tools survive the rename.
+[[bin]]
+name = "MUSIIIC"
+path = "src/main.rs"
 
 [dependencies]
 music_core = { path = "../core" }

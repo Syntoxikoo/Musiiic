@@ -1,5 +1,5 @@
 # core: everything the app does, no GPUI (compiles and tests without the UI)
-# gui:  the window, on top of core; builds the `music_downloader` binary
+# gui:  the window, on top of core; builds the `MUSIIIC` binary
 [workspace]
 members = ["core", "gui"]
 resolver = "3"
