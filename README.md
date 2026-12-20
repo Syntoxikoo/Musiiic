@@ -3,19 +3,32 @@
 A small desktop app (macOS, Windows) for downloading batches of songs, cleaning up
 duplicates and sorting the library by Rekordbox playlist. 
 
+A Cargo workspace in `app/`: `core` does the work and knows nothing of the
+window (it doesn't depend on GPUI), `gui` draws it.
+
 ```
-app/src/
-    main.rs        window
-    ui.rs          the two screens (GPUI Kit: GPUI + gpui-component)
-    jobs.rs        runs a task on a background thread, sends Events to the UI
-    download.rs    yt-dlp crate: search, download, encode
-    dedup.rs       exact copies (ffmpeg + sha256), same title (regex), Laya
-    rekordbox/     sort by playlist: Rekordbox master.db (SQLCipher) + analysis files
-    titles.rs      YouTube title cleanup, comparison keys
-    library.rs     app and library folder layout, lists
-    settings.rs    the app's settings (settings.json), font and main colour
-    tools.rs       yt-dlp and ffmpeg binaries, installed on first use
+app/core/src/          music_core (library)
+    lib.rs             what the UI may use: dedup, jobs, library, settings
+    jobs.rs            runs a task on a background thread, sends Events to the UI
+    download.rs        yt-dlp crate: search, download, encode
+    dedup.rs           exact copies (ffmpeg + sha256), same title (regex), Laya
+    rekordbox/         sort by playlist: Rekordbox master.db (SQLCipher) + analysis files
+    titles.rs          YouTube title cleanup, comparison keys
+    library.rs         app and library folder layout, song lists, file helpers
+    settings.rs        the app's settings (settings.json)
+    tools.rs           yt-dlp and ffmpeg binaries, installed on first use
+app/gui/src/           music_downloader (the app; GPUI Kit: GPUI + gpui-component)
+    main.rs            window
+    ui.rs              app state, jobs, actions, screen switching
+    ui/home.rs         Home screen: job buttons, library card
+    ui/download.rs     Download screen: song lists
+    ui/settings_page.rs  Settings screen
+    ui/dedup_review.rs the dialog after a duplicate scan
+    ui/job_toast.rs    a running job's progress
+    ui/settings_store.rs, ui/theme.rs   the UI's copy of the settings, their look
 ```
+
+`cargo test` in `app/` tests both; `cargo test -p music_core` skips the UI.
 
 ## External pieces
 
@@ -66,8 +79,3 @@ folder (`music_downloader/config.json`).
     unsorted/                songs in no playlist
     duplicates/              copies moved out from the duplicates dialog
 ```
-
-## To do
-
-- [ ] Packaging: `.app` bundle and Windows `.exe`; nothing else to ship, the tools
-  install themselves on first use.

@@ -1,14 +1,6 @@
 // No console window behind the app on Windows (release builds)
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-mod dedup;
-mod download;
-mod jobs;
-mod library;
-mod rekordbox;
-mod settings;
-mod titles;
-mod tools;
 mod ui;
 
 use gpui_kit::{
@@ -20,7 +12,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx); // first: themes and components
-            settings::init(cx); // then the font and main colour over the theme
+            ui::init(cx); // then the settings: font and main colour over the theme
             let bounds = Bounds::centered(None, size(px(980.), px(660.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -1,0 +1,405 @@
+//! The three screens: Home, Download and Settings, built with gpui-component.
+//!
+//! Background jobs report in a toast with their progress; when one ends, a
+//! summary toast takes its place. A duplicate scan ends with a dialog where
+//! the user picks the files to move.
+
+mod dedup_review;
+mod download;
+mod home;
+mod job_toast;
+mod settings_page;
+mod settings_store;
+mod theme;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, WindowExt as _, h_flex, v_flex,
+};
+use gpui_kit::{
+    App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render, Styled as _,
+    Task, WeakEntity, Window, div, prelude::*, px,
+};
+use music_core::dedup::DuplicatePair;
+use music_core::jobs::{self, Event, JobKind, Msg};
+use music_core::library::{Library, List, Stats};
+
+/// Load the settings and apply their look. After `gpui_kit::init`.
+pub fn init(cx: &mut App) {
+    settings_store::init(cx);
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Screen {
+    Home,
+    Download,
+    Settings,
+}
+
+/// Ids for the toasts that get replaced or removed.
+struct JobToast;
+struct SortToast;
+
+/// A job that is running.
+struct Job {
+    task: jobs::Task,
+    title: &'static str,
+    /// The newest thing the job said: shown in its toast
+    line: String,
+    /// Everything it said, for the summary (the sort's breakdown)
+    details: Vec<String>,
+    failures: Vec<String>,
+    percent: u8,
+    done: usize,
+    total: usize,
+    summary: Option<String>,
+    can_apply: bool,
+    /// Dropping the task would stop listening to the job
+    _task: Task<()>,
+}
+
+impl Job {
+    fn kind(&self) -> JobKind {
+        self.task.kind()
+    }
+}
+
+pub struct MusicApp {
+    screen: Screen,
+    library: Library,
+    stats: Stats,
+    to_download: Vec<String>,
+    failed: Vec<String>,
+    job: Option<Job>,
+    /// Pairs reported by the running duplicate scan
+    found: Vec<DuplicatePair>,
+}
+
+impl MusicApp {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (library, errors) = Library::open(Library::last_used());
+        let mut app = MusicApp {
+            screen: Screen::Home,
+            library,
+            stats: Stats::default(),
+            to_download: vec![],
+            failed: vec![],
+            job: None,
+            found: vec![],
+        };
+        app.reload();
+        if !errors.is_empty() {
+            // the window's toast layer exists once this view is in place
+            cx.defer_in(window, move |_, window, cx| {
+                for e in &errors {
+                    window.push_notification(Notification::error(e.clone()), cx);
+                }
+            });
+        }
+        app
+    }
+
+    /// Read the lists and sizes again from disk.
+    fn reload(&mut self) {
+        self.to_download = List::ToDownload.read();
+        self.failed = List::Failed.read();
+        self.stats = self.library.stats();
+    }
+
+    // ---- jobs -------------------------------------------------------------
+
+    fn start(&mut self, task: jobs::Task, window: &mut Window, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        window.remove_notification::<SortToast>(cx);
+        self.found.clear();
+        let title = match &task {
+            jobs::Task::Download => "Téléchargement",
+            jobs::Task::FindDuplicates => "Recherche des doublons",
+            jobs::Task::CleanDuplicates(_) => "Rangement des doublons",
+            jobs::Task::Sort { apply: false } => "Analyse des playlists Rekordbox",
+            jobs::Task::Sort { apply: true } => "Mise à jour des dossiers",
+            jobs::Task::FetchClassifier => "Classificateur Laya",
+        };
+
+        let settings = settings_store::get(cx).clone();
+        let rx = jobs::run(task.clone(), self.library.clone(), settings);
+        let listener = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(msg) = rx.recv().await {
+                let alive = this.update_in(cx, |app, window, cx| {
+                    app.on_job(msg, window, cx);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break; // window closed
+                }
+            }
+        });
+        self.job = Some(Job {
+            task,
+            title,
+            line: String::new(),
+            details: vec![],
+            failures: vec![],
+            percent: 0,
+            done: 0,
+            total: 0,
+            summary: None,
+            can_apply: false,
+            _task: listener,
+        });
+        window.push_notification(job_toast::job_toast(cx.entity().downgrade()), cx);
+        cx.notify();
+    }
+
+    fn on_job(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Event(event) => self.on_event(event),
+            Msg::Finished(result) => {
+                let job = self.job.take();
+                window.remove_notification::<JobToast>(cx);
+                self.reload();
+                match (result, job) {
+                    (Err(e), _) => window.push_notification(
+                        Notification::error(e).title("Erreur").autohide(false),
+                        cx,
+                    ),
+                    (Ok(()), Some(job)) => self.finished(job, window, cx),
+                    (Ok(()), None) => {}
+                }
+            }
+        }
+    }
+
+    fn on_event(&mut self, event: Event) {
+        if let Event::Duplicate(pair) = event {
+            self.found.push(pair);
+            return;
+        }
+        let Some(job) = self.job.as_mut() else {
+            return;
+        };
+        match event {
+            Event::Start { total } => job.total = total,
+            Event::TrackStart {
+                query,
+                index,
+                total,
+            } => {
+                (job.line, job.percent, job.done, job.total) = (query, 0, index - 1, total);
+            }
+            Event::TrackProgress { percent } => job.percent = percent,
+            Event::Progress { done, total } => (job.done, job.total) = (done, total),
+            Event::TrackDone { file } => {
+                job.line = format!("✓ {file}");
+                self.reload();
+            }
+            Event::TrackFailed { query, reason } => {
+                job.line = format!("✗ {query}");
+                job.failures.push(format!("✗ {query} : {reason}"));
+                self.reload();
+            }
+            Event::Info { message } => {
+                job.line = message.clone();
+                job.details.push(message);
+            }
+            Event::Done { summary, can_apply } => {
+                job.summary = Some(summary);
+                job.can_apply = can_apply;
+            }
+            Event::Duplicate(_) => unreachable!("handled above"),
+        }
+    }
+
+    /// The toast (or dialog) that follows a job that went well.
+    fn finished(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
+        let summary = job.summary.clone().unwrap_or_else(|| "Terminé".into());
+        let note = match job.task {
+            jobs::Task::FindDuplicates if !self.found.is_empty() => {
+                self.review_duplicates(window, cx);
+                return;
+            }
+            jobs::Task::Sort { apply: false } if job.can_apply => {
+                let app = cx.entity().downgrade();
+                Notification::new()
+                    .id::<SortToast>()
+                    .title(summary)
+                    .message(format!(
+                        "{}\nFermez Rekordbox avant d'appliquer.",
+                        job.details.join("\n")
+                    ))
+                    .action(move |_, _, _| {
+                        let app = app.clone();
+                        Button::new("sort-apply")
+                            .primary()
+                            .label("Appliquer")
+                            .on_click(move |_, window, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.start(jobs::Task::Sort { apply: true }, window, cx)
+                                });
+                            })
+                    })
+            }
+            jobs::Task::Sort { apply: false } => Notification::info(job.details.join("\n"))
+                .title(summary)
+                .autohide(false),
+            jobs::Task::Download if !job.failures.is_empty() => {
+                let mut lines = job.failures.iter().take(5).cloned().collect::<Vec<_>>();
+                if job.failures.len() > 5 {
+                    lines.push(format!("… et {} autre(s)", job.failures.len() - 5));
+                }
+                Notification::warning(lines.join("\n"))
+                    .title(summary)
+                    .autohide(false)
+            }
+            _ => Notification::success(summary),
+        };
+        window.push_notification(note, cx);
+    }
+
+    // ---- actions ----------------------------------------------------------
+
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            window.push_notification(
+                Notification::error("Le presse-papier ne contient pas de texte"),
+                cx,
+            );
+            return;
+        };
+        let note = match List::ToDownload.add_lines(&text) {
+            Ok(0) => Notification::info("Ces morceaux sont déjà dans la liste"),
+            Ok(n) => Notification::success(format!("{n} morceau(x) ajouté(s)")),
+            Err(e) => Notification::error(format!("Erreur : {e}")),
+        };
+        window.push_notification(note, cx);
+        self.reload();
+        cx.notify();
+    }
+
+    /// Run a change to the song lists, then show them again.
+    fn change_lists(
+        &mut self,
+        change: impl FnOnce() -> std::io::Result<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = change() {
+            window.push_notification(Notification::error(format!("Erreur : {e}")), cx);
+        }
+        self.reload();
+        cx.notify();
+    }
+
+    fn choose_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choisir".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = answer.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    let (library, errors) = Library::open(path);
+                    app.library = library;
+                    app.reload();
+                    for e in errors {
+                        window.push_notification(Notification::error(e), cx);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.screen = screen;
+        cx.notify();
+    }
+}
+
+impl Render for MusicApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let screen = match self.screen {
+            Screen::Home => self.home(cx),
+            Screen::Download => self.download(cx),
+            Screen::Settings => self.settings_screen(cx),
+        };
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .gap_4()
+            .p_5()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(
+                h_flex()
+                    .gap_3()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(format!("Bibliothèque : {}", self.library.root.display())),
+                    )
+                    .child(
+                        Button::new("settings")
+                            .ghost()
+                            .icon(IconName::Settings)
+                            .label("Paramètres")
+                            .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Settings, cx))),
+                    )
+                    .child(
+                        Button::new("library")
+                            .outline()
+                            .label("Changer de dossier…")
+                            .disabled(self.job.is_some())
+                            .on_click(cx.listener(|app, _, window, cx| {
+                                if app.job.is_none() {
+                                    app.choose_library(window, cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(screen.flex_1().min_h_0())
+    }
+}
+
+// ---- shared building blocks ---------------------------------------------
+
+fn card(cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .p_4()
+        .rounded(theme.radius_lg)
+        .bg(theme.group_box)
+        .border_1()
+        .border_color(theme.border)
+}
+
+fn format_size(bytes: u64) -> String {
+    let gb = bytes as f64 / 1e9;
+    if gb >= 1.0 {
+        format!("{gb:.1} Go").replace('.', ",")
+    } else {
+        format!("{:.0} Mo", bytes as f64 / 1e6)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_are_metric() {
+        assert_eq!(format_size(12_340_000_000), "12,3 Go");
+        assert_eq!(format_size(456_000_000), "456 Mo");
+    }
+}

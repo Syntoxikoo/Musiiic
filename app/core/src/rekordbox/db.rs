@@ -21,11 +21,6 @@ pub struct Content {
     pub file_name_l: Option<String>,
 }
 
-pub struct Playlist {
-    pub id: String,
-    pub name: Option<String>,
-}
-
 /// New path of one track. `changes` is how many attribute assignments
 /// pyrekordbox records for it: each one consumes a local USN.
 pub struct PathUpdate {
@@ -74,16 +69,11 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+    pub fn playlist_ids(&self) -> Result<Vec<String>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT ID, Name FROM djmdPlaylist ORDER BY rowid")?;
-        let rows = stmt.query_map([], |r| {
-            Ok(Playlist {
-                id: r.get(0)?,
-                name: r.get(1)?,
-            })
-        })?;
+            .prepare("SELECT ID FROM djmdPlaylist ORDER BY rowid")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

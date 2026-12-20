@@ -5454,14 +5454,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
-name = "music_downloader"
+name = "music_core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
  "chrono",
  "dirs 7.0.0",
- "gpui-kit",
  "laya-rs",
  "lofty",
  "miniz_oxide 0.9.1",
@@ -5476,6 +5475,14 @@ dependencies = [
  "unicode-normalization",
  "xz2",
  "yt-dlp",
+]
+
+[[package]]
+name = "music_downloader"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "music_core",
 ]
 
 [[package]]

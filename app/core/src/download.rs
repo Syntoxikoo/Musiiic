@@ -12,18 +12,21 @@ use regex::Regex;
 use yt_dlp::Downloader;
 
 use crate::jobs::{Emitter, Event};
-use crate::library::{self, Library};
+use crate::library::{self, Library, List, file_name};
 use crate::settings::Settings;
 use crate::titles::clean_title;
 use crate::tools;
 
-pub fn download_all(lib: &Library, out: &Emitter) -> anyhow::Result<()> {
-    tools::runtime()?.block_on(download_all_async(lib, out))
+pub fn download_all(lib: &Library, settings: &Settings, out: &Emitter) -> anyhow::Result<()> {
+    tools::runtime()?.block_on(download_all_async(lib, settings, out))
 }
 
-async fn download_all_async(lib: &Library, out: &Emitter) -> anyhow::Result<()> {
-    let settings = Settings::load();
-    let songs = library::read_list(&library::to_download_list());
+async fn download_all_async(
+    lib: &Library,
+    settings: &Settings,
+    out: &Emitter,
+) -> anyhow::Result<()> {
+    let songs = List::ToDownload.read();
     out.emit(Event::Start { total: songs.len() });
     if songs.is_empty() {
         out.emit(Event::Done {
@@ -52,8 +55,8 @@ async fn download_all_async(lib: &Library, out: &Emitter) -> anyhow::Result<()> 
             total: songs.len(),
         });
         let result =
-            download_one(&downloader, &ffmpeg, query, &settings, &scratch, &main, out).await;
-        library::remove_from_list(&library::to_download_list(), query)?;
+            download_one(&downloader, &ffmpeg, query, settings, &scratch, &main, out).await;
+        List::ToDownload.remove(query)?;
         match result {
             Ok(path) => {
                 ok += 1;
@@ -63,7 +66,7 @@ async fn download_all_async(lib: &Library, out: &Emitter) -> anyhow::Result<()> 
             }
             Err(e) => {
                 failed += 1;
-                library::add_to_list(&library::to_redownload_list(), query)?;
+                List::Failed.add_lines(query)?;
                 let reason: String = format!("{e:#}").chars().take(200).collect();
                 out.emit(Event::TrackFailed {
                     query: query.clone(),
@@ -190,12 +193,6 @@ fn encode(ffmpeg: &Path, input: &Path, output: &Path, settings: &Settings) -> an
         );
     }
     Ok(())
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

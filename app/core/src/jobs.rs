@@ -3,9 +3,10 @@
 
 use std::path::PathBuf;
 
+use crate::dedup::{self, DuplicatePair};
 use crate::library::Library;
 use crate::settings::Settings;
-use crate::{dedup, download, rekordbox};
+use crate::{download, rekordbox};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -31,7 +32,6 @@ pub enum Event {
         done: usize,
         total: usize,
     },
-    /// Two files that look like the same song; `remove` is the one that would go.
     Duplicate(DuplicatePair),
     Info {
         message: String,
@@ -40,30 +40,6 @@ pub enum Event {
         summary: String,
         can_apply: bool,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum DuplicateKind {
-    /// Same decoded audio.
-    Exact,
-    /// Same cleaned-up title and length.
-    SameTitle,
-    /// Laya judged the two titles to be the same recording, with this probability.
-    Laya(f32),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DuplicatePair {
-    pub kind: DuplicateKind,
-    pub keep: SongFile,
-    pub remove: SongFile,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct SongFile {
-    pub path: PathBuf,
-    pub seconds: f64,
-    pub bytes: u64,
 }
 
 /// What the job thread sends to the UI.
@@ -132,17 +108,15 @@ impl Emitter {
     }
 }
 
-/// Start a job. Messages arrive on the returned channel, ending with [`Msg::Finished`].
-pub fn run(task: Task, library: PathBuf) -> async_channel::Receiver<Msg> {
+/// Start a job with these settings. Messages arrive on the returned channel,
+/// ending with [`Msg::Finished`].
+pub fn run(task: Task, lib: Library, settings: Settings) -> async_channel::Receiver<Msg> {
     let (tx, rx) = async_channel::unbounded();
     let out = Emitter(tx.clone());
     std::thread::spawn(move || {
-        let lib = Library { root: library };
         let result = match task {
-            Task::Download => download::download_all(&lib, &out),
-            Task::FindDuplicates => {
-                dedup::find_duplicates(&lib, Settings::load().use_classifier, &out)
-            }
+            Task::Download => download::download_all(&lib, &settings, &out),
+            Task::FindDuplicates => dedup::find_duplicates(&lib, settings.use_classifier, &out),
             Task::CleanDuplicates(files) => dedup::move_to_duplicates(&lib, &files, &out),
             Task::Sort { apply } => sort(&lib, apply, &out),
             Task::FetchClassifier => dedup::fetch_classifier(&out),
@@ -157,7 +131,6 @@ fn sort(lib: &Library, apply: bool, out: &Emitter) -> anyhow::Result<()> {
         main: lib.main(),
         unsorted: lib.unsorted(),
         apply,
-        ignore: Vec::new(),
         rekordbox_dir: std::env::var_os("MUSICDL_REKORDBOX_DIR").map(PathBuf::from),
     };
     let outcome = rekordbox::sort_by_playlist(&opts, &mut |line| out.info(line))?;

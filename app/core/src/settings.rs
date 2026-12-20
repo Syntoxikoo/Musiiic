@@ -1,0 +1,92 @@
+//! The app's settings, one file for the whole app: `<app folder>/settings.json`.
+//!
+//! The UI keeps the current settings in memory (see `ui/settings_store.rs`),
+//! writes the file on each change, and hands a copy to each background job.
+
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::library;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    // ---- download
+    pub min_duration_s: u32,
+    pub max_duration_s: u32,
+    /// Whole words: a title containing one of them is skipped.
+    pub unwanted_words: Vec<String>,
+    /// mp3, m4a, opus, flac or wav.
+    pub codec: String,
+    /// Ignored by flac and wav.
+    pub quality_kbps: u32,
+
+    // ---- duplicates
+    /// Ask Laya about near-matching titles. Off by default: its model is ≈ 840 MB.
+    pub use_classifier: bool,
+
+    // ---- interface
+    /// Empty: the system font.
+    pub font_family: String,
+    pub font_size: u32,
+    /// A key of the UI's accent list; anything else is the theme's own colour.
+    pub accent: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            min_duration_s: 60,
+            max_duration_s: 600,
+            unwanted_words: ["cover", "live", "instrumental"].map(String::from).into(),
+            codec: "mp3".into(),
+            quality_kbps: 320,
+            use_classifier: false,
+            font_family: String::new(),
+            font_size: 16,
+            accent: DEFAULT_ACCENT.into(),
+        }
+    }
+}
+
+pub const CODECS: &[&str] = &["mp3", "m4a", "opus", "flac", "wav"];
+pub const QUALITIES: &[u32] = &[128, 192, 256, 320];
+
+pub const DEFAULT_ACCENT: &str = "default";
+
+impl Settings {
+    fn path() -> PathBuf {
+        library::app_dir().join("settings.json")
+    }
+
+    /// The saved settings, or the defaults (missing fields too).
+    pub fn load() -> Self {
+        fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) -> anyhow::Result<()> {
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_fields_take_their_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"quality_kbps": 192}"#).unwrap();
+        assert_eq!((s.quality_kbps, s.min_duration_s), (192, 60));
+        assert_eq!((s.font_size, s.accent.as_str()), (16, DEFAULT_ACCENT));
+    }
+}

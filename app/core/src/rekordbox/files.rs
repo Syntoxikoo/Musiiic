@@ -1,18 +1,13 @@
-//! The music folders: matching Rekordbox tracks to files and moving files.
+//! The music folders: matching Rekordbox tracks to their files.
 
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lofty::config::ParseOptions;
-use lofty::file::AudioFile;
-use lofty::probe::Probe;
 use unicode_normalization::UnicodeNormalization;
 
-pub const AUDIO_EXTS: &[&str] = &[
-    ".mp3", ".wav", ".flac", ".m4a", ".aiff", ".aif", ".ogg", ".aac", ".opus",
-];
+use crate::library::{file_name, is_audio};
 
 const SAME_SONG_TOLERANCE_S: f64 = 2.0;
 
@@ -38,12 +33,6 @@ pub fn split_name(name: &str) -> (&str, &str) {
     }
 }
 
-pub fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Audio files of the library folders, grouped by lowercase filename in the
 /// order the names were first seen.
 #[derive(Default)]
@@ -57,10 +46,9 @@ impl LibraryIndex {
         let mut index = Self::default();
         for folder in folders.iter().filter(|f| f.is_dir()) {
             for entry in fs::read_dir(folder)? {
-                let name = entry?.file_name().to_string_lossy().into_owned();
-                let ext = split_name(&name).1.to_lowercase();
-                if AUDIO_EXTS.contains(&ext.as_str()) && !name.starts_with("._") {
-                    index.insert(folder.join(&name));
+                let path = entry?.path();
+                if is_audio(&path) {
+                    index.insert(path);
                 }
             }
         }
@@ -114,39 +102,6 @@ pub fn find_file(
         .retain(|p| length == 0 || (duration(p) - length as f64).abs() <= SAME_SONG_TOLERANCE_S);
     candidates.sort_by_key(|p| key(&file_name(p)) != exact);
     candidates.first().map(|p| (*p).clone())
-}
-
-/// Audio duration in seconds, 0 when the file cannot be read.
-pub fn duration(path: &Path) -> f64 {
-    let read = || -> anyhow::Result<f64> {
-        let file = Probe::open(path)?
-            .options(ParseOptions::new().read_tags(false))
-            .guess_file_type()?
-            .read()?;
-        Ok(file.properties().duration().as_secs_f64())
-    };
-    read().unwrap_or(0.0)
-}
-
-/// `folder/name`, or `folder/"name (2).ext"` etc. if it is taken.
-pub fn unique_target(folder: &Path, name: &str) -> PathBuf {
-    let (stem, suffix) = split_name(name);
-    let mut target = folder.join(name);
-    let mut n = 2;
-    while target.exists() {
-        target = folder.join(format!("{stem} ({n}){suffix}"));
-        n += 1;
-    }
-    target
-}
-
-/// Rename, or copy then delete when the target is on another volume.
-pub fn move_file(from: &Path, to: &Path) -> io::Result<()> {
-    if fs::rename(from, to).is_ok() {
-        return Ok(());
-    }
-    fs::copy(from, to)?;
-    fs::remove_file(from)
 }
 
 #[cfg(test)]
@@ -228,21 +183,6 @@ mod tests {
             "/m/u/Songs (2).mp3",
         ]);
         assert_eq!(find_file("/old/Song.mp3", 0, &index, &mut |_| 0.0), None);
-    }
-
-    #[test]
-    fn unique_target_picks_next_free_number() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(
-            unique_target(dir.path(), "Song.mp3"),
-            dir.path().join("Song.mp3")
-        );
-        fs::write(dir.path().join("Song.mp3"), b"").unwrap();
-        fs::write(dir.path().join("Song (2).mp3"), b"").unwrap();
-        assert_eq!(
-            unique_target(dir.path(), "Song.mp3"),
-            dir.path().join("Song (3).mp3")
-        );
     }
 
     #[test]

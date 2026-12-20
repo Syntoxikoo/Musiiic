@@ -17,14 +17,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::library::{file_name, move_file, unique_target};
 use db::{Content, Db, PathUpdate};
-use files::{LibraryIndex, file_name, path_key};
+use files::{LibraryIndex, path_key};
 
 pub struct SortOptions {
     pub main: PathBuf,
     pub unsorted: PathBuf,
     pub apply: bool,
-    pub ignore: Vec<String>,
     pub rekordbox_dir: Option<PathBuf>,
 }
 
@@ -46,27 +46,8 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
     let (mut db, db_path) = open_rekordbox(opts.rekordbox_dir.as_deref(), opts.apply)
         .map_err(|e| anyhow!("Base Rekordbox introuvable ou illisible ({e:#})"))?;
     let contents = db.contents()?;
-    let all_playlists = db.playlists()?;
-    let names: HashSet<&str> = all_playlists
-        .iter()
-        .filter_map(|p| p.name.as_deref())
-        .collect();
-    let mut unknown: Vec<&str> = opts
-        .ignore
-        .iter()
-        .map(String::as_str)
-        .filter(|n| !names.contains(n))
-        .collect();
-    if !unknown.is_empty() {
-        unknown.sort();
-        unknown.dedup();
-        bail!("Aucune playlist nommée : {}", unknown.join(", "));
-    }
-    let playlist_ids: Vec<&str> = all_playlists
-        .iter()
-        .filter(|p| p.name.as_ref().is_none_or(|n| !opts.ignore.contains(n)))
-        .map(|p| p.id.as_str())
-        .collect();
+    let playlists = db.playlist_ids()?;
+    let playlist_ids: Vec<&str> = playlists.iter().map(String::as_str).collect();
     let in_playlist = db.songs_in(&playlist_ids)?;
 
     let plan = Plan::new(&contents, &in_playlist, &main_dir, &unsorted_dir)?;
@@ -169,7 +150,7 @@ impl Plan {
         let mut duration = |p: &Path| {
             *durations
                 .entry(p.to_path_buf())
-                .or_insert_with(|| files::duration(p))
+                .or_insert_with(|| crate::library::duration(p))
         };
         let mut file_of = Vec::with_capacity(contents.len());
         let mut relink = Vec::new();
@@ -236,7 +217,7 @@ impl Done {
             let _ = fs::write(path, original);
         }
         for (from, to) in self.moved.drain(..).rev() {
-            let _ = files::move_file(&to, &from);
+            let _ = move_file(&to, &from);
         }
     }
 }
@@ -265,8 +246,8 @@ fn apply(
         }
     }
     for (f, folder) in &plan.moves {
-        let target = files::unique_target(folder, &file_name(f));
-        files::move_file(f, &target).with_context(|| format!("déplacement de {}", f.display()))?;
+        let target = unique_target(folder, &file_name(f));
+        move_file(f, &target).with_context(|| format!("déplacement de {}", f.display()))?;
         done.moved.push((f.clone(), target.clone()));
         for &c in plan.entries_of.get(&path_key(f)).into_iter().flatten() {
             match slot.get(&c) {
@@ -367,7 +348,6 @@ mod tests {
             main: dir.path().join("mp3"),
             unsorted: dir.path().join("unsorted"),
             apply: false,
-            ignore: vec![],
             rekordbox_dir: Some(dir.path().to_path_buf()),
         };
         let err = sort_by_playlist(&opts, &mut |_| {})
@@ -388,7 +368,6 @@ mod tests {
             main: dir.path().join("mp3"),
             unsorted: dir.path().join("unsorted"),
             apply: false,
-            ignore: vec![],
             rekordbox_dir: Some(dir.path().to_path_buf()),
         };
         let err = sort_by_playlist(&opts, &mut |_| {})

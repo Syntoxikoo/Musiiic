@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::jobs::{DuplicateKind, DuplicatePair, Emitter, Event, SongFile};
-use crate::library::{self, Library};
+use crate::jobs::{Emitter, Event};
+use crate::library::{self, Library, file_name};
 use crate::titles::{song_key, word_overlap};
 use crate::tools;
 
@@ -29,6 +29,31 @@ const LAYA_MIN_OVERLAP: f32 = 0.5;
 const SAME_RECORDING: &str = "same recording";
 /// Hub id or local folder; override with $MUSICDL_LAYA_MODEL.
 const LAYA_MODEL: &str = "convaiinnovations/laya";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DuplicateKind {
+    /// Same decoded audio.
+    Exact,
+    /// Same cleaned-up title and length.
+    SameTitle,
+    /// Laya judged the two titles to be the same recording, with this probability.
+    Laya(f32),
+}
+
+/// Two files that look like the same song; `remove` is the one that would go.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DuplicatePair {
+    pub kind: DuplicateKind,
+    pub keep: SongFile,
+    pub remove: SongFile,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SongFile {
+    pub path: PathBuf,
+    pub seconds: f64,
+    pub bytes: u64,
+}
 
 /// `use_laya`: also ask Laya about near-matching titles (downloads it if missing).
 pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::Result<()> {
@@ -55,7 +80,7 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
             });
             match audio_hash(&ffmpeg, path) {
                 Ok(hash) => by_hash.entry(hash).or_default().push((*path).clone()),
-                Err(e) => out.info(format!("{} : illisible ({e})", name(path))),
+                Err(e) => out.info(format!("{} : illisible ({e})", file_name(path))),
             }
         }
     }
@@ -145,9 +170,9 @@ pub fn move_to_duplicates(lib: &Library, files: &[PathBuf], out: &Emitter) -> an
         if !path.exists() {
             continue;
         }
-        move_file(
+        library::move_file(
             path,
-            &library::unique_target(&lib.duplicates(), &name(path)),
+            &library::unique_target(&lib.duplicates(), &file_name(path)),
         )?;
         moved += 1;
     }
@@ -326,21 +351,6 @@ fn keeper<'a>(files: &'a [PathBuf], lib: &Library) -> &'a PathBuf {
 fn spread(group: &[PathBuf], lengths: &HashMap<PathBuf, f64>) -> f64 {
     let ls = group.iter().map(|p| lengths[p]);
     ls.clone().fold(f64::MIN, f64::max) - ls.fold(f64::MAX, f64::min)
-}
-
-/// Rename, or copy then delete when moving to another disk.
-fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_err() {
-        std::fs::copy(from, to)?;
-        std::fs::remove_file(from)?;
-    }
-    Ok(())
-}
-
-fn name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 fn stem(path: &Path) -> String {

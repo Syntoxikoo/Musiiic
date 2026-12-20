@@ -5,15 +5,17 @@
 use std::sync::OnceLock;
 
 use gpui_kit::SharedString;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage,
     Settings as SettingsView,
 };
+use gpui_kit::component::switch::Switch;
 
+use super::settings_store;
+use super::theme::ACCENTS;
 use super::*;
-use crate::dedup;
-use crate::settings::{self, ACCENTS, CODECS, QUALITIES, Settings};
+use music_core::dedup;
+use music_core::settings::{CODECS, QUALITIES, Settings};
 
 impl MusicApp {
     pub(super) fn settings_screen(&self, cx: &mut Context<Self>) -> Div {
@@ -57,22 +59,34 @@ fn download_page() -> SettingPage {
         .group(
             SettingGroup::new()
                 .title("Résultats acceptés")
-                .description("Une recherche dont le premier résultat est refusé va dans « Échecs ».")
+                .description(
+                    "Une recherche dont le premier résultat est refusé va dans « Échecs ».",
+                )
                 .item(
                     SettingItem::new(
                         "Durée minimale (secondes)",
-                        number(0., 3600., 10., defaults.min_duration_s, |s| s.min_duration_s, |s, v| {
-                            s.min_duration_s = v
-                        }),
+                        number(
+                            0.,
+                            3600.,
+                            10.,
+                            defaults.min_duration_s,
+                            |s| s.min_duration_s,
+                            |s, v| s.min_duration_s = v,
+                        ),
                     )
                     .description("Écarte les extraits et les intros."),
                 )
                 .item(
                     SettingItem::new(
                         "Durée maximale (secondes)",
-                        number(60., 7200., 30., defaults.max_duration_s, |s| s.max_duration_s, |s, v| {
-                            s.max_duration_s = v
-                        }),
+                        number(
+                            60.,
+                            7200.,
+                            30.,
+                            defaults.max_duration_s,
+                            |s| s.max_duration_s,
+                            |s, v| s.max_duration_s = v,
+                        ),
                     )
                     .description("Écarte les mixes et les albums entiers."),
                 )
@@ -80,7 +94,7 @@ fn download_page() -> SettingPage {
                     SettingItem::new(
                         "Mots à éviter",
                         SettingField::input(
-                            |cx| settings::get(cx).unwanted_words.join(", ").into(),
+                            |cx| settings_store::get(cx).unwanted_words.join(", ").into(),
                             |text: SharedString, cx| {
                                 let words = text
                                     .split(',')
@@ -88,7 +102,7 @@ fn download_page() -> SettingPage {
                                     .filter(|w| !w.is_empty())
                                     .map(String::from)
                                     .collect();
-                                settings::update(cx, |s| s.unwanted_words = words)
+                                settings_store::update(cx, |s| s.unwanted_words = words)
                             },
                         )
                         .default_value(defaults.unwanted_words.join(", ")),
@@ -105,9 +119,14 @@ fn download_page() -> SettingPage {
                 .item(SettingItem::new(
                     "Format",
                     SettingField::dropdown(
-                        CODECS.iter().map(|c| (c.to_string().into(), c.to_string().into())).collect(),
-                        |cx| settings::get(cx).codec.clone().into(),
-                        |codec: SharedString, cx| settings::update(cx, |s| s.codec = codec.to_string()),
+                        CODECS
+                            .iter()
+                            .map(|c| (c.to_string().into(), c.to_string().into()))
+                            .collect(),
+                        |cx| settings_store::get(cx).codec.clone().into(),
+                        |codec: SharedString, cx| {
+                            settings_store::update(cx, |s| s.codec = codec.to_string())
+                        },
                     )
                     .default_value(defaults.codec),
                 ))
@@ -119,10 +138,10 @@ fn download_page() -> SettingPage {
                                 .iter()
                                 .map(|q| (q.to_string().into(), format!("{q} kb/s").into()))
                                 .collect(),
-                            |cx| settings::get(cx).quality_kbps.to_string().into(),
+                            |cx| settings_store::get(cx).quality_kbps.to_string().into(),
                             |q: SharedString, cx| {
                                 if let Ok(q) = q.parse() {
-                                    settings::update(cx, |s| s.quality_kbps = q)
+                                    settings_store::update(cx, |s| s.quality_kbps = q)
                                 }
                             },
                         )
@@ -144,8 +163,8 @@ fn number(
 ) -> SettingField<f64> {
     SettingField::number_input(
         NumberFieldOptions { min, max, step },
-        move |cx| get(settings::get(cx)) as f64,
-        move |v, cx| settings::update(cx, |s| set(s, v.round().clamp(min, max) as u32)),
+        move |cx| get(settings_store::get(cx)) as f64,
+        move |v, cx| settings_store::update(cx, |s| set(s, v.round().clamp(min, max) as u32)),
     )
     .default_value(default as f64)
 }
@@ -154,7 +173,7 @@ fn number(
 
 fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
     let defaults = Settings::default();
-    let enabled = settings::get(cx).use_classifier;
+    let enabled = settings_store::get(cx).use_classifier;
     let installed = dedup::classifier_installed();
     let mut classifier = SettingGroup::new()
         .title("Classificateur de doublons")
@@ -204,25 +223,35 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
                     "Police",
                     SettingField::scrollable_dropdown(
                         font_options(cx),
-                        |cx| settings::get(cx).font_family.clone().into(),
+                        |cx| settings_store::get(cx).font_family.clone().into(),
                         |font: SharedString, cx| {
-                            settings::update(cx, |s| s.font_family = font.to_string())
+                            settings_store::update(cx, |s| s.font_family = font.to_string())
                         },
                     )
                     .default_value(defaults.font_family),
                 ))
                 .item(SettingItem::new(
                     "Taille du texte",
-                    number(12., 22., 1., defaults.font_size, |s| s.font_size, |s, v| s.font_size = v),
+                    number(
+                        12.,
+                        22.,
+                        1.,
+                        defaults.font_size,
+                        |s| s.font_size,
+                        |s, v| s.font_size = v,
+                    ),
                 ))
                 .item(
                     SettingItem::new(
                         "Couleur principale",
                         SettingField::dropdown(
-                            ACCENTS.iter().map(|a| (a.key.into(), a.name.into())).collect(),
-                            |cx| settings::get(cx).accent.clone().into(),
+                            ACCENTS
+                                .iter()
+                                .map(|a| (a.key.into(), a.name.into()))
+                                .collect(),
+                            |cx| settings_store::get(cx).accent.clone().into(),
                             |key: SharedString, cx| {
-                                settings::update(cx, |s| s.accent = key.to_string())
+                                settings_store::update(cx, |s| s.accent = key.to_string())
                             },
                         )
                         .default_value(defaults.accent),
@@ -235,7 +264,8 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
 
 /// The running job, if any.
 fn current_job(app: &WeakEntity<MusicApp>, cx: &App) -> Option<JobKind> {
-    app.upgrade().and_then(|a| a.read(cx).job.as_ref().map(Job::kind))
+    app.upgrade()
+        .and_then(|a| a.read(cx).job.as_ref().map(Job::kind))
 }
 
 /// Turning Laya on downloads its model, unless it is already there.
@@ -243,13 +273,15 @@ fn classifier_switch(app: &WeakEntity<MusicApp>, cx: &App) -> Switch {
     let app = app.clone();
     Switch::new("use-classifier")
         .accessibility_label("Utiliser Laya")
-        .checked(settings::get(cx).use_classifier)
+        .checked(settings_store::get(cx).use_classifier)
         .disabled(current_job(&app, cx) == Some(JobKind::Classifier))
         .on_click(move |on: &bool, window, cx| {
-            settings::update(cx, |s| s.use_classifier = *on);
+            settings_store::update(cx, |s| s.use_classifier = *on);
             if *on && !dedup::classifier_installed() {
                 // if another job is running, the next scan downloads it instead
-                let _ = app.update(cx, |app, cx| app.start(jobs::Task::FetchClassifier, window, cx));
+                let _ = app.update(cx, |app, cx| {
+                    app.start(jobs::Task::FetchClassifier, window, cx)
+                });
             }
         })
 }
@@ -258,13 +290,19 @@ fn classifier_button(app: &WeakEntity<MusicApp>, installed: bool, cx: &App) -> B
     let job = current_job(app, cx);
     let app = app.clone();
     Button::new("fetch-classifier")
-        .label(if installed { "Retélécharger" } else { "Télécharger" })
+        .label(if installed {
+            "Retélécharger"
+        } else {
+            "Télécharger"
+        })
         .when(!installed, |b| b.primary())
         .when(installed, |b| b.outline())
         .loading(job == Some(JobKind::Classifier))
         .disabled(job.is_some())
         .on_click(move |_, window, cx| {
-            let _ = app.update(cx, |app, cx| app.start(jobs::Task::FetchClassifier, window, cx));
+            let _ = app.update(cx, |app, cx| {
+                app.start(jobs::Task::FetchClassifier, window, cx)
+            });
         })
 }
 
