@@ -427,9 +427,7 @@ mod tests {
     #[test]
     fn library_reports_lists_only_analysed_songs() {
         let dir = tempfile::tempdir().unwrap();
-        let lib = Library {
-            root: dir.path().to_path_buf(),
-        };
+        let lib = Library::new(dir.path().to_path_buf(), "in-play");
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/complete_xing.mp3");
         let (graded, new) = (lib.main().join("a.mp3"), lib.unsorted().join("b.mp3"));
         for path in [&graded, &new] {

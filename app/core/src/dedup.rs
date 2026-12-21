@@ -394,7 +394,7 @@ mod tests {
             return;
         }
         let root = std::env::temp_dir().join(format!("musiiic-dedup-{}", std::process::id()));
-        let lib = Library { root: root.clone() };
+        let lib = Library::new(root.clone(), "in-play");
         std::fs::create_dir_all(lib.main()).unwrap();
         std::fs::create_dir_all(lib.unsorted()).unwrap();
         tone(&ffmpeg, &lib.main().join("A - Song.mp3"), 440);

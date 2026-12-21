@@ -35,6 +35,12 @@ pub struct SortOutcome {
 
 const RUNNING: &str = "Rekordbox est ouvert : fermez-le puis relancez.";
 
+/// `mp3/` for `/music/mp3`.
+fn folder_label(dir: &Path) -> String {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    format!("{name}/")
+}
+
 /// `info` receives the French progress lines.
 pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Result<SortOutcome> {
     let main_dir = resolve(&opts.main);
@@ -67,11 +73,12 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
         "Chemins Rekordbox à corriger : {}",
         plan.relink.len()
     ));
+    let (main, unsorted) = (folder_label(&main_dir), folder_label(&unsorted_dir));
     info(format!(
-        "in-play/ → unsorted/ (dans aucune playlist) : {to_unsorted}"
+        "{main} → {unsorted} (dans aucune playlist) : {to_unsorted}"
     ));
     info(format!(
-        "unsorted/ → in-play/ (ajoutés à une playlist) : {}",
+        "{unsorted} → {main} (ajoutés à une playlist) : {}",
         plan.moves.len() - to_unsorted
     ));
     if !plan.lost.is_empty() {

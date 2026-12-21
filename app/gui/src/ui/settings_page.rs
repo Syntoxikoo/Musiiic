@@ -1,6 +1,7 @@
 //! The Paramètres screen, built with gpui-kit's Settings: a Téléchargement
-//! page (search filters, file format) and a Général page (theme, font, main colour,
-//! the optional Laya classifier, the musiiic-cli command on macOS).
+//! page (search filters, file format) and a Général page (the library's main
+//! folder, theme, font, main colour, the optional Laya classifier, the
+//! musiiic-cli command on macOS).
 
 use std::sync::OnceLock;
 
@@ -284,6 +285,7 @@ fn number(
 
 fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
     let app_for_command = app.clone();
+    let library = library_group(&app, cx);
     let defaults = Settings::default();
     let enabled = settings_store::get(cx).use_classifier;
     let installed = dedup::classifier_installed();
@@ -328,6 +330,7 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
     }
     let page = SettingPage::new("Général")
         .icon(IconName::Settings)
+        .group(library)
         .group(
             SettingGroup::new()
                 .title("Apparence")
@@ -390,6 +393,47 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
         Some(group) => page.group(group),
         None => page,
     }
+}
+
+/// Which of the library's folders holds the songs in a playlist and the new downloads.
+fn library_group(app: &WeakEntity<MusicApp>, cx: &App) -> SettingGroup {
+    let current = settings_store::get(cx).main_folder.clone();
+    let mut folders = app
+        .upgrade()
+        .map(|a| a.read(cx).library.folders())
+        .unwrap_or_default();
+    if !folders.contains(&current) {
+        folders.insert(0, current);
+    }
+    let app = app.clone();
+    SettingGroup::new().title("Bibliothèque").item(
+        SettingItem::new(
+            "Dossier principal",
+            SettingField::scrollable_dropdown(
+                folders
+                    .into_iter()
+                    .map(|f| (f.clone().into(), format!("{f}/").into()))
+                    .collect(),
+                |cx| settings_store::get(cx).main_folder.clone().into(),
+                move |name: SharedString, cx| {
+                    settings_store::update(cx, |s| s.main_folder = name.to_string());
+                    let _ = app.update(cx, |app, cx| {
+                        let root = app.library.root.clone();
+                        let (library, errors) = Library::open(root, &name);
+                        for e in errors {
+                            eprintln!("{e}");
+                        }
+                        app.switch_library(library, cx);
+                    });
+                },
+            )
+            .default_value(Settings::default().main_folder),
+        )
+        .description(
+            "Le dossier de la bibliothèque pour les morceaux dans une playlist Rekordbox \
+             et les nouveaux téléchargements. Les autres morceaux vont dans unsorted/.",
+        ),
+    )
 }
 
 // ---- Ligne de commande (macOS) ------------------------------------------------

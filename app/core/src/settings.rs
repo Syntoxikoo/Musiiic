@@ -13,6 +13,10 @@ use crate::library;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    // ---- library
+    /// The library's subfolder for songs in a playlist and new downloads.
+    pub main_folder: String,
+
     // ---- download
     pub min_duration_s: u32,
     pub max_duration_s: u32,
@@ -47,6 +51,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            main_folder: library::DEFAULT_MAIN_FOLDER.into(),
             min_duration_s: 60,
             max_duration_s: 600,
             unwanted_words: ["cover", "live", "instrumental"].map(String::from).into(),
@@ -104,6 +109,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"quality_kbps": 192}"#).unwrap();
         assert_eq!((s.quality_kbps, s.min_duration_s), (192, 60));
         assert_eq!((s.font_size, s.accent.as_str()), (16, DEFAULT_ACCENT));
+        assert_eq!(s.main_folder, library::DEFAULT_MAIN_FOLDER);
         assert!(s.theme.is_empty() && s.cookies_browser.is_empty() && s.cookies_file.is_empty());
     }
 }

@@ -6,7 +6,7 @@ members = ["core", "gui", "cli"]
 resolver = "3"
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.2"
 edition = "2024"
 
 # Laya (candle) is ~100× slower unoptimised: optimise dependencies in dev builds too

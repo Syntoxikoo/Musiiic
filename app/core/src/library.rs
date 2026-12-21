@@ -9,7 +9,8 @@
 //!     bin/                     yt-dlp and ffmpeg (see tools.rs)
 //!
 //! <library>/
-//!     in-play/                 songs in a Rekordbox playlist (and new downloads)
+//!     in-play/                 songs in a Rekordbox playlist (and new downloads);
+//!                              its name is a setting (`main_folder`)
 //!     unsorted/                songs in no playlist
 //!     duplicates/              exact duplicates moved out by the duplicate scan
 //! ```
@@ -26,9 +27,16 @@ const AUDIO_EXTS: &[&str] = &[
     "mp3", "wav", "flac", "m4a", "aiff", "aif", "ogg", "aac", "opus",
 ];
 
+/// The main folder's name when none is set.
+pub const DEFAULT_MAIN_FOLDER: &str = "in-play";
+const UNSORTED: &str = "unsorted";
+const DUPLICATES: &str = "duplicates";
+
 #[derive(Debug, Clone)]
 pub struct Library {
     pub root: PathBuf,
+    /// The name of the folder in `root` for songs in a playlist (and new downloads).
+    pub main_folder: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -44,11 +52,18 @@ impl Library {
         AppConfig::load().library
     }
 
+    /// `main_folder` as the main folder, or `in-play` if it isn't a usable name.
+    pub fn new(root: PathBuf, main_folder: &str) -> Self {
+        let main_folder =
+            folder_name(main_folder).unwrap_or_else(|| DEFAULT_MAIN_FOLDER.to_string());
+        Library { root, main_folder }
+    }
+
     /// Use this folder from now on: create it and remember it for next time.
     /// The library is usable even when one of these fails: returns the
     /// problems to show.
-    pub fn open(root: PathBuf) -> (Self, Vec<String>) {
-        let lib = Library { root };
+    pub fn open(root: PathBuf, main_folder: &str) -> (Self, Vec<String>) {
+        let lib = Library::new(root, main_folder);
         let mut problems = Vec::new();
         if let Err(e) = fs::create_dir_all(lib.main()) {
             problems.push(format!("Impossible de créer {} : {e}", lib.root.display()));
@@ -63,18 +78,33 @@ impl Library {
     }
 
     pub fn main(&self) -> PathBuf {
-        self.root.join("in-play")
+        self.root.join(&self.main_folder)
     }
 
     pub fn unsorted(&self) -> PathBuf {
-        self.root.join("unsorted")
+        self.root.join(UNSORTED)
     }
 
     pub fn duplicates(&self) -> PathBuf {
-        self.root.join("duplicates")
+        self.root.join(DUPLICATES)
     }
 
-    /// Every audio file in in-play/ and unsorted/, recursively.
+    /// The folders in the library that could be the main one, sorted:
+    /// not unsorted/, duplicates/ or a hidden one.
+    pub fn folders(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| folder_name(&e.file_name().to_string_lossy()))
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names
+    }
+
+    /// Every audio file in the main folder and unsorted/, recursively.
     pub fn audio_files(&self) -> Vec<PathBuf> {
         let mut files = Vec::new();
         for dir in [self.main(), self.unsorted()] {
@@ -103,6 +133,17 @@ pub fn app_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("musiiic")
+}
+
+/// `text` as a main folder name: one folder, not hidden, and not one the
+/// library already uses for something else. A trailing `/` is dropped.
+pub fn folder_name(text: &str) -> Option<String> {
+    let name = text.trim().trim_end_matches(['/', '\\']);
+    let usable = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\'])
+        && ![UNSORTED, DUPLICATES].contains(&name);
+    usable.then(|| name.to_string())
 }
 
 // ---- song lists ------------------------------------------------------------
@@ -352,5 +393,35 @@ mod tests {
         assert_eq!(unique_target(&dir, "x.mp3"), dir.join("x (3).mp3"));
         assert_eq!(unique_target(&dir, "y.mp3"), dir.join("y.mp3"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn main_folder_is_one_plain_folder() {
+        assert_eq!(folder_name(" mp3/ ").as_deref(), Some("mp3"));
+        for bad in [
+            "",
+            "  ",
+            ".",
+            "..",
+            ".hidden",
+            "a/b",
+            "unsorted",
+            "duplicates",
+        ] {
+            assert_eq!(folder_name(bad), None, "{bad:?}");
+        }
+        let lib = Library::new("/m".into(), "a/b");
+        assert_eq!(lib.main(), Path::new("/m").join(DEFAULT_MAIN_FOLDER));
+    }
+
+    #[test]
+    fn folders_leaves_out_the_other_library_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["mp3", "in-play", "unsorted", "duplicates", ".git", "Sets"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+        }
+        fs::write(dir.path().join("notes.txt"), "").unwrap();
+        let lib = Library::new(dir.path().to_path_buf(), "mp3");
+        assert_eq!(lib.folders(), ["in-play", "mp3", "Sets"]);
     }
 }

@@ -68,7 +68,7 @@ enum Command {
         #[arg(long)]
         clean: bool,
     },
-    /// Ranger in-play/ et unsorted/ selon les playlists Rekordbox (simulation sans --apply)
+    /// Ranger le dossier principal et unsorted/ selon les playlists Rekordbox (simulation sans --apply)
     Sort {
         /// Déplacer les fichiers (Rekordbox doit être fermé)
         #[arg(long)]
@@ -97,6 +97,8 @@ enum Command {
 /// The settings the command line may change (the look stays in the app).
 #[derive(Clone, Copy, ValueEnum)]
 enum Key {
+    /// Le dossier de la bibliothèque pour les morceaux en playlist et les téléchargements
+    MainFolder,
     Codec,
     Quality,
     MinDuration,
@@ -107,7 +109,8 @@ enum Key {
     CookiesFile,
 }
 
-const KEYS: [Key; 8] = [
+const KEYS: [Key; 9] = [
+    Key::MainFolder,
     Key::Codec,
     Key::Quality,
     Key::MinDuration,
@@ -136,9 +139,10 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     let json = cli.json;
-    let lib = Library {
-        root: cli.library.unwrap_or_else(Library::last_used),
-    };
+    let lib = Library::new(
+        cli.library.unwrap_or_else(Library::last_used),
+        &Settings::load().main_folder,
+    );
     let print = |text: String, value: Value| {
         if json {
             println!("{value}");
@@ -234,7 +238,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::SetLibrary { path } => {
             let lib = match path {
                 Some(path) => {
-                    let (lib, problems) = Library::open(std::path::absolute(path)?);
+                    let (lib, problems) =
+                        Library::open(std::path::absolute(path)?, &lib.main_folder);
                     for problem in problems {
                         eprintln!("Attention : {problem}");
                     }
@@ -268,6 +273,7 @@ fn status(lib: &Library, json: bool) {
         let value = json!({
             "library": lib.root,
             "bytes": stats.bytes,
+            "main_folder": lib.main_folder,
             "in_playlists": stats.in_playlists,
             "unsorted": stats.unsorted,
             "to_download": to_download,
@@ -281,10 +287,11 @@ fn status(lib: &Library, json: bool) {
     let yes_no = |b: bool| if b { "oui" } else { "non (au premier usage)" };
     println!("Bibliothèque   {}", lib.root.display());
     println!(
-        "               {} morceaux, {} ({} dans in-play/, {} non rangés)",
+        "               {} morceaux, {} ({} dans {}/, {} non rangés)",
         stats.in_playlists + stats.unsorted,
         format_size(stats.bytes),
         stats.in_playlists,
+        lib.main_folder,
         stats.unsorted
     );
     println!("À télécharger  {to_download}");
@@ -341,6 +348,7 @@ fn name(key: Key) -> String {
 
 fn get(s: &Settings, key: Key) -> Value {
     match key {
+        Key::MainFolder => json!(s.main_folder),
         Key::Codec => json!(s.codec),
         Key::Quality => json!(s.quality_kbps),
         Key::MinDuration => json!(s.min_duration_s),
@@ -374,6 +382,11 @@ fn set(s: &mut Settings, key: Key, value: &str) -> anyhow::Result<()> {
             .with_context(|| format!("« {value} » : un nombre de secondes est attendu"))
     };
     match key {
+        Key::MainFolder => {
+            s.main_folder = library::folder_name(value).with_context(|| {
+                format!("« {value} » : un nom de dossier est attendu (ni unsorted, ni duplicates)")
+            })?;
+        }
         Key::Codec => {
             let codec = value.to_lowercase();
             if !CODECS.contains(&codec.as_str()) {
@@ -464,6 +477,9 @@ mod tests {
         assert_eq!((s.codec.as_str(), s.quality_kbps), ("flac", 192));
         assert_eq!(s.unwanted_words, ["cover", "remix"]);
         assert!(s.use_classifier);
+        set(&mut s, Key::MainFolder, " mp3/ ").unwrap();
+        assert_eq!(s.main_folder, "mp3");
+        assert!(set(&mut s, Key::MainFolder, "unsorted").is_err());
 
         assert!(set(&mut s, Key::Codec, "ogg").is_err());
         assert!(set(&mut s, Key::Quality, "200").is_err());
@@ -493,6 +509,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "main-folder",
                 "codec",
                 "quality",
                 "min-duration",

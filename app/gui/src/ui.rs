@@ -99,7 +99,8 @@ pub struct MusicApp {
 
 impl MusicApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let (library, errors) = Library::open(Library::last_used());
+        let main_folder = settings_store::get(cx).main_folder.clone();
+        let (library, errors) = Library::open(Library::last_used(), &main_folder);
         let mut app = MusicApp {
             screen: Screen::Home,
             library,
@@ -394,19 +395,25 @@ impl MusicApp {
                 && let Some(path) = paths.into_iter().next()
             {
                 let _ = this.update_in(cx, |app, window, cx| {
-                    let (library, errors) = Library::open(path);
-                    app.library = library;
-                    app.reload();
-                    app.analyses.clear();
-                    app.scan_analyses(cx);
+                    let main_folder = settings_store::get(cx).main_folder.clone();
+                    let (library, errors) = Library::open(path, &main_folder);
+                    app.switch_library(library, cx);
                     for e in errors {
                         window.push_notification(Notification::error(e), cx);
                     }
-                    cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    /// Another folder, or the same one with another main folder: count and read it again.
+    fn switch_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        self.library = library;
+        self.reload();
+        self.analyses.clear();
+        self.scan_analyses(cx);
+        cx.notify();
     }
 
     fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {

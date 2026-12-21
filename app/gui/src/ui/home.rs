@@ -9,7 +9,8 @@ use gpui_kit::component::chart::PieChart;
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Hsla, ParentElement as _, Styled as _, div, prelude::*, px,
+    AnyElement, App, Context, Div, Hsla, ParentElement as _, SharedString, Styled as _, div,
+    prelude::*, px,
 };
 use music_core::jobs::{self, JobKind};
 use music_core::library::Stats;
@@ -89,7 +90,7 @@ impl MusicApp {
             .w_full()
             .gap_2()
             .child(series_line(
-                "Dans une playlist (in-play/)",
+                format!("Dans une playlist ({}/)", self.library.main_folder),
                 stats.in_playlists,
                 sorted_color,
                 theme.muted_foreground,
@@ -272,12 +273,12 @@ fn library_donut(stats: &Stats, diameter: f32, cx: &App) -> Div {
 }
 
 /// A stat line with a colour dot: the donut's legend and its exact counts.
-fn series_line(label: &'static str, value: usize, color: Hsla, muted: Hsla) -> Div {
+fn series_line(label: impl Into<SharedString>, value: usize, color: Hsla, muted: Hsla) -> Div {
     h_flex()
         .w_full()
         .gap_2()
         .child(div().size(px(10.)).rounded_full().bg(color))
-        .child(div().flex_1().text_color(muted).child(label))
+        .child(div().flex_1().text_color(muted).child(label.into()))
         .child(value.to_string())
 }
 

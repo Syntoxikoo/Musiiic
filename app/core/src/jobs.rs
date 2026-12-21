@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use crate::dedup::{self, DuplicatePair};
 use crate::audio_analysis::Report;
+use crate::dedup::{self, DuplicatePair};
 use crate::library::Library;
 use crate::quality::{self, Grade};
 use crate::settings::Settings;

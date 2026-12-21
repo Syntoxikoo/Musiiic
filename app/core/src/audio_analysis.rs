@@ -591,13 +591,19 @@ mod tests {
         let h: Vec<f32> = (0..TAPS)
             .map(|i| {
                 let t = i as f32 - m;
-                let sinc = if t == 0.0 { 2.0 * fc } else { (TAU * fc * t).sin() / (std::f32::consts::PI * t) };
+                let sinc = if t == 0.0 {
+                    2.0 * fc
+                } else {
+                    (TAU * fc * t).sin() / (std::f32::consts::PI * t)
+                };
                 let w = 0.42 - 0.5 * (TAU * i as f32 / (TAPS - 1) as f32).cos()
                     + 0.08 * (2.0 * TAU * i as f32 / (TAPS - 1) as f32).cos();
                 sinc * w
             })
             .collect();
-        (TAPS..n).map(|i| h.iter().enumerate().map(|(k, c)| c * noise[i - k]).sum()).collect()
+        (TAPS..n)
+            .map(|i| h.iter().enumerate().map(|(k, c)| c * noise[i - k]).sum())
+            .collect()
     }
 
     #[test]
@@ -646,6 +652,10 @@ mod tests {
     fn mp3_fixture_shows_the_encoder_lowpass() {
         let a = analyze(&fixture("complete_xing.mp3")).unwrap();
         eprintln!("mp3 cutoff {}", a.cutoff_hz);
-        assert!((15_000.0..19_000.0).contains(&a.cutoff_hz), "cutoff {}", a.cutoff_hz);
+        assert!(
+            (15_000.0..19_000.0).contains(&a.cutoff_hz),
+            "cutoff {}",
+            a.cutoff_hz
+        );
     }
 }
