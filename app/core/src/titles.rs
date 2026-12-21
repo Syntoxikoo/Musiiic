@@ -83,6 +83,12 @@ pub fn clean_title(title: &str) -> String {
     }
 }
 
+/// What to search for to find a song file again: its name, tidied, without
+/// the "(2)" a taken name got. "Artist - Title (2)" → "Artist - Title".
+pub fn search_query(stem: &str) -> String {
+    COPY_SUFFIX.replace(&clean_title(stem), "").into_owned()
+}
+
 /// Comparison key: two files with the same key are probably the same song.
 pub fn song_key(stem: &str) -> String {
     let cleaned = clean_title(stem);
@@ -184,6 +190,19 @@ mod tests {
         for empty in ["", "   ", "00:00", "[1:02:33]", "---", "Tracklist:", "12."] {
             assert_eq!(clean_query(empty), None, "{empty:?}");
         }
+    }
+
+    #[test]
+    fn a_file_name_searches_as_its_song() {
+        assert_eq!(
+            search_query("Justice - D.A.N.C.E (2)"),
+            "Justice - D.A.N.C.E"
+        );
+        assert_eq!(
+            search_query("Artist - Song (Official Video)"),
+            "Artist - Song"
+        );
+        assert_eq!(search_query("Song (Remix)"), "Song (Remix)");
     }
 
     #[test]

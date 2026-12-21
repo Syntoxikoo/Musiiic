@@ -11,7 +11,7 @@ use crate::dedup::{self, DuplicatePair};
 use crate::library::Library;
 use crate::quality::{self, Grade};
 use crate::settings::Settings;
-use crate::{download, rekordbox};
+use crate::{download, rekordbox, upgrade};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -74,6 +74,7 @@ pub enum JobKind {
     Sort,
     Classifier,
     Grade,
+    Upgrade,
 }
 
 /// What a job should do.
@@ -94,6 +95,9 @@ pub enum Task {
     GradeLibrary {
         force: bool,
     },
+    /// Look on YouTube for a better copy of each of these songs, and put the
+    /// ones found in their place (see `upgrade.rs`).
+    Upgrade(Vec<PathBuf>),
 }
 
 impl Task {
@@ -104,6 +108,7 @@ impl Task {
             Task::Sort { .. } => JobKind::Sort,
             Task::FetchClassifier => JobKind::Classifier,
             Task::GradeLibrary { .. } => JobKind::Grade,
+            Task::Upgrade(_) => JobKind::Upgrade,
         }
     }
 }
@@ -132,8 +137,9 @@ impl Emitter {
 }
 
 /// Asks a running job to stop. The download drops the songs under way, which
-/// stay in the list, so a later download resumes there; the grading ends after
-/// the songs under way. The other jobs don't listen.
+/// stay in the list, so a later download resumes there; the upgrade drops
+/// them too, leaving them as they were; the grading ends after the songs
+/// under way. The other jobs don't listen.
 #[derive(Debug, Clone, Default)]
 pub struct Stop(Arc<AtomicBool>);
 
@@ -179,6 +185,9 @@ pub fn run(task: Task, lib: Library, settings: Settings) -> (async_channel::Rece
             Task::Sort { apply } => sort(&lib, apply, &out),
             Task::FetchClassifier => dedup::fetch_classifier(&out),
             Task::GradeLibrary { force } => quality::grade_library(&lib, force, &job_stop, &out),
+            Task::Upgrade(files) => {
+                upgrade::upgrade_songs(&lib, &files, &settings, &job_stop, &out)
+            }
         };
         let _ = tx.send_blocking(Msg::Finished(result.map_err(|e| format!("{e:#}"))));
     });

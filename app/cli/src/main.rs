@@ -80,6 +80,13 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Chercher sur YouTube une meilleure version de ces morceaux et la mettre à leur place
+    /// (même enregistrement, calée au début du morceau ; l'ancien va dans replaced/ ;
+    /// Rekordbox doit être fermé, ses morceaux gardent repères et playlists)
+    Upgrade {
+        #[arg(required = true, value_name = "FICHIER")]
+        files: Vec<PathBuf>,
+    },
     /// Bibliothèque, listes, outils installés
     Status,
     /// Afficher ou changer le dossier de la bibliothèque
@@ -237,6 +244,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Grade { force } => {
             job::run(Task::GradeLibrary { force }, &lib, Settings::load(), json)?;
+        }
+        Command::Upgrade { files } => {
+            let files = files
+                .into_iter()
+                .map(|f| std::path::absolute(&f).with_context(|| f.display().to_string()))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            if let Some(missing) = files.iter().find(|f| !f.is_file()) {
+                bail!("fichier introuvable : {}", missing.display());
+            }
+            job::run(Task::Upgrade(files), &lib, Settings::load(), json)?;
         }
         Command::Status => status(&lib, json),
         Command::SetLibrary { path } => {

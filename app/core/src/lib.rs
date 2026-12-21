@@ -5,6 +5,7 @@
 //! it reads and changes the song lists and settings through [`library`] and
 //! [`settings`]. Nothing here depends on GPUI.
 
+mod align;
 pub mod audio_analysis;
 pub mod command_line;
 pub mod dedup;
@@ -19,5 +20,6 @@ mod search;
 mod tags;
 mod titles;
 mod tools;
+mod upgrade;
 
 pub use tools::installed as tools_installed;

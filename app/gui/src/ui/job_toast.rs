@@ -35,7 +35,7 @@ pub(super) fn job_toast(app: WeakEntity<MusicApp>) -> Notification {
 fn job_progress(job: &Job, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let (heading, value) = match job.kind() {
-        JobKind::Download if job.total > 0 => (
+        JobKind::Download | JobKind::Upgrade if job.total > 0 => (
             format!(
                 "{} {}/{}",
                 job.title,

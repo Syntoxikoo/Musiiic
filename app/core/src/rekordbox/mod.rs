@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::library::{file_name, move_file, unique_target};
-use db::{Content, Db, PathUpdate};
+use db::{Content, Db, FileUpdate, PathUpdate};
 use files::{LibraryIndex, path_key};
 
 pub struct SortOptions {
@@ -124,6 +124,77 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
         ),
         can_apply: false,
     })
+}
+
+/// A song file whose audio was replaced by a better copy, at the same path.
+pub struct ReplacedFile {
+    pub path: PathBuf,
+    pub file_size: u64,
+    pub bit_rate: u32,
+    pub sample_rate: u32,
+    /// Only for the lossless formats: Rekordbox keeps 16 for the others.
+    pub bit_depth: Option<u32>,
+    pub length_s: u32,
+}
+
+/// Whether there is a Rekordbox database to keep up to date when songs are
+/// replaced; an error while Rekordbox is open, since files must not change
+/// under it.
+pub fn ready_to_replace(rekordbox_dir: Option<&Path>) -> Result<bool> {
+    let path = match rekordbox_dir {
+        Some(dir) => dir.join("master.db"),
+        None => match db::default_db_path() {
+            Ok(path) => path,
+            Err(_) => return Ok(false),
+        },
+    };
+    if !path.is_file() {
+        return Ok(false);
+    }
+    if db::rekordbox_running() {
+        bail!(RUNNING);
+    }
+    Ok(true)
+}
+
+/// Write the new size, bitrate, sample rate and length of replaced files
+/// into the Rekordbox tracks that point to them. Their path doesn't change,
+/// so their cues, playlists and analysis stay as they are. A copy of
+/// master.db is kept first. Returns how many tracks were updated.
+pub fn sync_replaced(rekordbox_dir: Option<&Path>, files: &[ReplacedFile]) -> Result<usize> {
+    if db::rekordbox_running() {
+        bail!(RUNNING);
+    }
+    let (mut db, db_path) = open_rekordbox(rekordbox_dir, true)
+        .map_err(|e| anyhow!("Base Rekordbox introuvable ou illisible ({e:#})"))?;
+    let by_path: HashMap<String, &ReplacedFile> = files
+        .iter()
+        .map(|f| (path_key(&resolve(&f.path)), f))
+        .collect();
+    let updates: Vec<FileUpdate> = db
+        .contents()?
+        .into_iter()
+        .filter_map(|c| {
+            let path: PathBuf = Path::new(&c.folder_path).components().collect();
+            let file = by_path.get(&path_key(&path))?;
+            Some(FileUpdate {
+                id: c.id,
+                file_size: file.file_size as i64,
+                bit_rate: file.bit_rate.into(),
+                sample_rate: file.sample_rate.into(),
+                bit_depth: file.bit_depth.map(i64::from),
+                length: file.length_s.into(),
+            })
+        })
+        .collect();
+    if updates.is_empty() {
+        return Ok(0);
+    }
+    let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
+    let backup = db_path.with_file_name(format!("master.before-upgrade-{stamp}.db"));
+    copy_with_mtime(&db_path, &backup).context("sauvegarde de master.db")?;
+    db.update_files(&updates)?;
+    Ok(updates.len())
 }
 
 fn open_rekordbox(dir: Option<&Path>, write: bool) -> Result<(Db, PathBuf)> {
@@ -366,6 +437,103 @@ mod tests {
             err.starts_with("Base Rekordbox introuvable ou illisible ("),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_replaced_file_updates_its_tracks_and_nothing_else() {
+        if db::rekordbox_running() {
+            eprintln!("Rekordbox is open: skipped");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let rb = dir.path().join("rb");
+        fs::create_dir(&rb).unwrap();
+        let master = rb.join("master.db");
+        db::create_for_test(&master, 100).unwrap();
+        let song = dir.path().join("in-play").join("Song.mp3");
+        fs::create_dir_all(song.parent().unwrap()).unwrap();
+        fs::write(&song, b"").unwrap();
+        let song_path = to_posix(&resolve(&song).to_string_lossy());
+        db::execute_for_test(
+            &master,
+            &format!(
+                "INSERT INTO djmdContent (ID, FolderPath, FileNameL, Length, BitRate, BitDepth,
+                    FileSize, SampleRate, rb_local_usn)
+                 VALUES ('1', '{song_path}', 'Song.mp3', 200, 128, 16, 3200000, 44100, 7),
+                        ('2', '/elsewhere/Other.mp3', 'Other.mp3', 100, 128, 16, 1600000, 44100, 8);"
+            ),
+        )
+        .unwrap();
+
+        let replaced = ReplacedFile {
+            path: song.clone(),
+            file_size: 8_000_000,
+            bit_rate: 320,
+            sample_rate: 44_100,
+            bit_depth: None,
+            length_s: 200,
+        };
+        assert_eq!(sync_replaced(Some(&rb), &[replaced]).unwrap(), 1);
+
+        let rows = db::query_for_test(
+            &master,
+            "SELECT ID, FolderPath, FileSize, BitRate, BitDepth, SampleRate, Length, rb_local_usn,
+                    updated_at IS NOT NULL
+             FROM djmdContent ORDER BY ID",
+        )
+        .unwrap();
+        assert_eq!(
+            rows,
+            [
+                [
+                    "1", &song_path, "8000000", "320", "16", "44100", "200", "104", "1"
+                ],
+                [
+                    "2",
+                    "/elsewhere/Other.mp3",
+                    "1600000",
+                    "128",
+                    "16",
+                    "44100",
+                    "100",
+                    "8",
+                    "0"
+                ],
+            ]
+        );
+        let count = db::query_for_test(
+            &master,
+            "SELECT int_1 FROM agentRegistry WHERE registry_id = 'localUpdateCount'",
+        )
+        .unwrap();
+        assert_eq!(count, [["104"]]);
+        let backups = fs::read_dir(&rb)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with("master.before-upgrade-")
+            })
+            .count();
+        assert_eq!(backups, 1);
+    }
+
+    #[test]
+    fn no_track_for_the_file_changes_nothing() {
+        if db::rekordbox_running() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        db::create_for_test(&dir.path().join("master.db"), 5).unwrap();
+        let replaced = ReplacedFile {
+            path: dir.path().join("Song.mp3"),
+            file_size: 1,
+            bit_rate: 320,
+            sample_rate: 44_100,
+            bit_depth: None,
+            length_s: 1,
+        };
+        assert_eq!(sync_replaced(Some(dir.path()), &[replaced]).unwrap(), 0);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no backup");
     }
 
     #[test]

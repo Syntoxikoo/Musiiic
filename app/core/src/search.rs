@@ -36,15 +36,10 @@ pub async fn find_video(
     query: &str,
     settings: &Settings,
 ) -> anyhow::Result<Video> {
-    let results = downloader
-        .youtube_extractor()
-        .search(query, RESULTS)
-        .await
-        .map_err(|e| anyhow!("recherche YouTube échouée ({})", short_error(&e)))?;
-    let candidates = rank(query, &results.entries, settings).map_err(|e| anyhow!(e))?;
+    let candidates = candidates(downloader, query, settings).await?;
     let mut refused = Vec::new();
     for entry in candidates.iter().take(TRIES) {
-        let url = format!("https://www.youtube.com/watch?v={}", entry.id);
+        let url = video_url(&entry.id);
         match downloader.fetch_video_infos(&url).await {
             Ok(video) => return Ok(video),
             Err(e) => {
@@ -58,6 +53,26 @@ pub async fn find_video(
         refused.len(),
         refused.last().map_or("", String::as_str)
     ))
+}
+
+/// The search results for `query` the filters let through, best first, or
+/// why there is none.
+pub async fn candidates(
+    downloader: &Downloader,
+    query: &str,
+    settings: &Settings,
+) -> anyhow::Result<Vec<PlaylistEntry>> {
+    let results = downloader
+        .youtube_extractor()
+        .search(query, RESULTS)
+        .await
+        .map_err(|e| anyhow!("recherche YouTube échouée ({})", short_error(&e)))?;
+    let ranked = rank(query, &results.entries, settings).map_err(|e| anyhow!(e))?;
+    Ok(ranked.into_iter().cloned().collect())
+}
+
+pub fn video_url(id: &str) -> String {
+    format!("https://www.youtube.com/watch?v={id}")
 }
 
 /// Why the filters refuse a video.

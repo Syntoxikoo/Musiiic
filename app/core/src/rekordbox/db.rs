@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
-use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
 /// The SQLCipher key, obfuscated the same way as in pyrekordbox.
 const BLOB: &[u8] =
@@ -29,6 +29,17 @@ pub struct PathUpdate {
     pub file_name_l: String,
     pub org_folder_path: Option<String>,
     pub changes: i64,
+}
+
+/// What changed in a track's file when a better copy took its place, at the
+/// same path. `bit_depth` is only set for the lossless formats.
+pub struct FileUpdate {
+    pub id: String,
+    pub file_size: i64,
+    pub bit_rate: i64,
+    pub sample_rate: i64,
+    pub bit_depth: Option<i64>,
+    pub length: i64,
 }
 
 pub struct Db {
@@ -91,16 +102,74 @@ impl Db {
         Ok(ids)
     }
 
-    /// Writes the new paths in one transaction, bumping USNs like pyrekordbox's
-    /// `commit(autoinc=True)`: the local update count grows by one per recorded
-    /// change, each row gets the count reached after its own changes, and the
-    /// changed rows' `updated_at` is set to now (UTC). `before_commit` runs
-    /// inside the transaction; if it fails nothing is committed.
+    /// Writes the new paths in one transaction (see [`Db::write_tracks`]).
+    /// `before_commit` runs inside the transaction; if it fails nothing is
+    /// committed.
     pub fn update_paths(
         &mut self,
         updates: &[PathUpdate],
         before_commit: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
+        self.write_tracks(
+            updates,
+            |u| u.changes,
+            |tx, u, usn, now| {
+                Ok(tx.execute(
+                    "UPDATE djmdContent SET FolderPath = ?1, FileNameL = ?2,
+                            OrgFolderPath = coalesce(?3, OrgFolderPath), rb_local_usn = ?4, updated_at = ?5
+                     WHERE ID = ?6",
+                    params![u.folder_path, u.file_name_l, u.org_folder_path, usn, now, u.id],
+                )?)
+            },
+            before_commit,
+        )
+    }
+
+    /// Writes the new file facts of tracks whose audio was replaced, in one
+    /// transaction, with the USNs bumped as in [`Db::update_paths`].
+    pub fn update_files(&mut self, updates: &[FileUpdate]) -> Result<()> {
+        self.write_tracks(
+            updates,
+            // one change per attribute set
+            |u| 4 + i64::from(u.bit_depth.is_some()),
+            |tx, u, usn, now| {
+                Ok(tx.execute(
+                    "UPDATE djmdContent SET FileSize = ?1, BitRate = ?2, SampleRate = ?3,
+                            BitDepth = coalesce(?4, BitDepth), Length = ?5,
+                            rb_local_usn = ?6, updated_at = ?7
+                     WHERE ID = ?8",
+                    params![
+                        u.file_size,
+                        u.bit_rate,
+                        u.sample_rate,
+                        u.bit_depth,
+                        u.length,
+                        usn,
+                        now,
+                        u.id
+                    ],
+                )?)
+            },
+            || Ok(()),
+        )
+    }
+
+    /// Runs `write` for each track in one transaction, bumping USNs like
+    /// pyrekordbox's `commit(autoinc=True)`: the local update count grows by
+    /// `changes` per track, each row gets the count reached after its own
+    /// changes, and `updated_at` is now (UTC). `write` returns how many rows
+    /// it changed: anything but one is an error. `before_commit` runs inside
+    /// the transaction; if it fails nothing is committed.
+    fn write_tracks<U>(
+        &mut self,
+        tracks: &[U],
+        changes: impl Fn(&U) -> i64,
+        write: impl Fn(&Transaction, &U, i64, &str) -> Result<usize>,
+        before_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()>
+    where
+        U: Track,
+    {
         let tx = self.conn.transaction()?;
         let now = chrono::Utc::now()
             .format("%Y-%m-%d %H:%M:%S%.3f +00:00")
@@ -113,19 +182,13 @@ impl Db {
             )
             .optional()?
             .ok_or_else(|| anyhow!("agentRegistry.localUpdateCount introuvable"))?;
-        for u in updates {
-            usn += u.changes;
-            let n = tx.execute(
-                "UPDATE djmdContent SET FolderPath = ?1, FileNameL = ?2,
-                        OrgFolderPath = coalesce(?3, OrgFolderPath), rb_local_usn = ?4, updated_at = ?5
-                 WHERE ID = ?6",
-                params![u.folder_path, u.file_name_l, u.org_folder_path, usn, now, u.id],
-            )?;
-            if n != 1 {
-                bail!("morceau {} introuvable dans la base", u.id);
+        for track in tracks {
+            usn += changes(track);
+            if write(&tx, track, usn, &now)? != 1 {
+                bail!("morceau {} introuvable dans la base", track.id());
             }
         }
-        if !updates.is_empty() {
+        if !tracks.is_empty() {
             tx.execute(
                 "UPDATE agentRegistry SET int_1 = ?1, updated_at = ?2 WHERE registry_id = 'localUpdateCount'",
                 params![usn, now],
@@ -134,6 +197,23 @@ impl Db {
         before_commit()?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+/// A row of `djmdContent` to write.
+trait Track {
+    fn id(&self) -> &str;
+}
+
+impl Track for PathUpdate {
+    fn id(&self) -> &str {
+        &self.id
+    }
+}
+
+impl Track for FileUpdate {
+    fn id(&self) -> &str {
+        &self.id
     }
 }
 
@@ -174,6 +254,56 @@ pub fn rekordbox_running() -> bool {
         };
         base == "rekordbox"
     })
+}
+
+/// An empty master.db with the columns this module uses, encrypted like
+/// Rekordbox's, and its update count at `usn`.
+#[cfg(test)]
+pub fn create_for_test(path: &Path, usn: i64) -> Result<()> {
+    let conn = Connection::open(path)?;
+    conn.pragma_update(None, "key", database_key()?)?;
+    conn.execute_batch(&format!(
+        "CREATE TABLE djmdContent (ID VARCHAR(255) PRIMARY KEY, FolderPath VARCHAR(255),
+            FileNameL VARCHAR(255), Length INTEGER, BitRate INTEGER, BitDepth INTEGER,
+            AnalysisDataPath VARCHAR(255), FileSize INTEGER, SampleRate INTEGER,
+            OrgFolderPath VARCHAR(255), rb_local_usn BIGINT, updated_at DATETIME);
+         CREATE TABLE djmdPlaylist (ID VARCHAR(255) PRIMARY KEY);
+         CREATE TABLE djmdSongPlaylist (ID VARCHAR(255), PlaylistID VARCHAR(255),
+            ContentID VARCHAR(255));
+         CREATE TABLE agentRegistry (registry_id VARCHAR(255) PRIMARY KEY, int_1 BIGINT,
+            updated_at DATETIME);
+         INSERT INTO agentRegistry VALUES ('localUpdateCount', {usn}, NULL);"
+    ))?;
+    Ok(())
+}
+
+/// Runs `sql` on a database made by [`create_for_test`].
+#[cfg(test)]
+pub fn execute_for_test(path: &Path, sql: &str) -> Result<()> {
+    let db = Db::open(path, true)?;
+    db.conn.execute_batch(sql)?;
+    Ok(())
+}
+
+/// The rows `sql` returns, each column as text.
+#[cfg(test)]
+pub fn query_for_test(path: &Path, sql: &str) -> Result<Vec<Vec<String>>> {
+    let db = Db::open(path, false)?;
+    let mut stmt = db.conn.prepare(sql)?;
+    let columns = stmt.column_count();
+    let rows = stmt.query_map([], |r| {
+        (0..columns)
+            .map(|i| {
+                Ok(match r.get_ref(i)? {
+                    rusqlite::types::ValueRef::Null => "NULL".to_string(),
+                    rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                    rusqlite::types::ValueRef::Real(x) => x.to_string(),
+                    v => v.as_str().unwrap_or_default().to_string(),
+                })
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 fn database_key() -> Result<String> {

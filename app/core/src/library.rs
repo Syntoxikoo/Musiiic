@@ -13,6 +13,7 @@
 //!                              its name is a setting (`main_folder`)
 //!     unsorted/                songs in no playlist
 //!     duplicates/              exact duplicates moved out by the duplicate scan
+//!     replaced/                songs a better copy took the place of (see upgrade.rs)
 //! ```
 
 use std::fs;
@@ -31,6 +32,7 @@ const AUDIO_EXTS: &[&str] = &[
 pub const DEFAULT_MAIN_FOLDER: &str = "in-play";
 const UNSORTED: &str = "unsorted";
 const DUPLICATES: &str = "duplicates";
+const REPLACED: &str = "replaced";
 
 #[derive(Debug, Clone)]
 pub struct Library {
@@ -89,8 +91,13 @@ impl Library {
         self.root.join(DUPLICATES)
     }
 
+    /// Where a song goes when a better copy takes its place.
+    pub fn replaced(&self) -> PathBuf {
+        self.root.join(REPLACED)
+    }
+
     /// The folders in the library that could be the main one, sorted:
-    /// not unsorted/, duplicates/ or a hidden one.
+    /// not unsorted/, duplicates/, replaced/ or a hidden one.
     pub fn folders(&self) -> Vec<String> {
         let Ok(entries) = fs::read_dir(&self.root) else {
             return Vec::new();
@@ -142,7 +149,7 @@ pub fn folder_name(text: &str) -> Option<String> {
     let usable = !name.is_empty()
         && !name.starts_with('.')
         && !name.contains(['/', '\\'])
-        && ![UNSORTED, DUPLICATES].contains(&name);
+        && ![UNSORTED, DUPLICATES, REPLACED].contains(&name);
     usable.then(|| name.to_string())
 }
 
