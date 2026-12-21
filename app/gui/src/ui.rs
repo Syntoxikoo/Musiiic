@@ -31,7 +31,7 @@ use gpui_kit::{
     Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::audio_analysis::Report;
-use music_core::dedup::DuplicatePair;
+use music_core::dedup::DuplicateGroup;
 use music_core::jobs::{self, Event, JobKind, Msg};
 use music_core::library::{Library, List, Stats};
 use music_core::quality::{self, Grade};
@@ -94,8 +94,8 @@ pub struct MusicApp {
     to_download: Vec<String>,
     failed: Vec<String>,
     job: Option<Job>,
-    /// Pairs reported by the running duplicate scan
-    found: Vec<DuplicatePair>,
+    /// Groups reported by the running duplicate scan
+    found: Vec<DuplicateGroup>,
     /// The report and grade stored in each song's tags, for the songs
     /// analysed so far
     analyses: HashMap<PathBuf, (Report, Grade)>,
@@ -247,8 +247,8 @@ impl MusicApp {
     }
 
     fn on_event(&mut self, event: Event) {
-        if let Event::Duplicate(pair) = event {
-            self.found.push(pair);
+        if let Event::Duplicate(group) = event {
+            self.found.push(group);
             return;
         }
         let Some(job) = self.job.as_mut() else {

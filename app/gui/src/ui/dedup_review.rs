@@ -1,30 +1,31 @@
-//! The dialog that ends a duplicate scan: the user picks the files to move.
+//! The dialog that ends a duplicate scan: in each group the user clicks the
+//! version to keep, the others are moved.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
     App, Context, Div, IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window,
     div, prelude::*, px,
 };
-use music_core::dedup::{DuplicateKind, DuplicatePair, SongFile};
+use music_core::dedup::{DuplicateGroup, DuplicateKind, SongFile};
 use music_core::jobs;
 
+use super::bin_songs::grade_color;
 use super::{MusicApp, format_size, minutes};
 
 impl MusicApp {
     pub(super) fn review_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows: Vec<Row> = std::mem::take(&mut self.found)
             .into_iter()
-            .map(|pair| Row {
-                // only identical audio is ticked: the rest needs a look
-                selected: pair.kind == DuplicateKind::Exact,
-                pair,
+            .map(|group| Row {
+                keep: Some(group.keep),
+                group,
             })
             .collect();
         let title = format!("{} doublon(s) trouvé(s)", rows.len());
@@ -41,12 +42,24 @@ impl MusicApp {
 }
 
 struct Row {
-    pair: DuplicatePair,
-    /// Move `pair.remove` to duplicates/
-    selected: bool,
+    group: DuplicateGroup,
+    /// The version kept; the others go to duplicates/. None keeps them all.
+    keep: Option<usize>,
 }
 
-/// The dialog's content: one row per pair, ticked rows get cleaned.
+impl Row {
+    fn moved(&self) -> impl Iterator<Item = &SongFile> {
+        let keep = self.keep;
+        self.group
+            .files
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| keep.is_some_and(|k| k != *i))
+            .map(|(_, f)| f)
+    }
+}
+
+/// The dialog's content: one row per group, one card per version.
 struct DedupReview {
     app: WeakEntity<MusicApp>,
     root: PathBuf,
@@ -54,15 +67,20 @@ struct DedupReview {
 }
 
 impl DedupReview {
-    fn clean(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// The files to move, each once (Laya groups can share a file).
+    fn files(&self) -> Vec<PathBuf> {
         let mut files: Vec<PathBuf> = self
             .rows
             .iter()
-            .filter(|r| all || r.selected)
-            .map(|r| r.pair.remove.path.clone())
+            .flat_map(|r| r.moved().map(|f| f.path.clone()))
             .collect();
         files.sort();
         files.dedup();
+        files
+    }
+
+    fn clean(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files = self.files();
         window.close_dialog(cx);
         if files.is_empty() {
             return;
@@ -74,68 +92,54 @@ impl DedupReview {
 
     fn row(&self, ix: usize, row: &Row, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let cards: Vec<_> = row
+            .group
+            .files
+            .iter()
+            .enumerate()
+            .map(|(fx, file)| {
+                let name = file
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                song_card(file, row.keep.map(|k| k == fx), &self.root, cx)
+                    .id(("dup", ix * 1000 + fx))
+                    // the full name, which the card may truncate
+                    .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+                    .tooltip_show_delay(Duration::from_secs(1))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let keep = &mut this.rows[ix].keep;
+                        // clicking the kept version again keeps them all
+                        *keep = (*keep != Some(fx)).then_some(fx);
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })
+            .collect();
         h_flex()
+            .items_start()
             .gap_3()
             .px_2()
             .py_2()
             .border_b_1()
             .border_color(theme.border)
+            .child(info_cell(row, cx).w(px(140.)).flex_none())
             .child(
-                Checkbox::new(("dup", ix))
-                    .checked(row.selected)
-                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                        this.rows[ix].selected = *checked;
-                        cx.notify();
-                    })),
-            )
-            .child(song_cell(&row.pair.keep, &self.root, cx).flex_1().min_w_0())
-            .child(
-                Button::new(("swap", ix))
-                    .ghost()
-                    .small()
-                    .label("⇄")
-                    .tooltip("Garder l'autre fichier")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let pair = &mut this.rows[ix].pair;
-                        std::mem::swap(&mut pair.keep, &mut pair.remove);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                song_cell(&row.pair.remove, &self.root, cx)
+                h_flex()
                     .flex_1()
-                    .min_w_0(),
+                    .min_w_0()
+                    .flex_wrap()
+                    .gap_2()
+                    .children(cards),
             )
-            .child(info_cell(&row.pair, cx).w(px(160.)))
     }
 }
 
 impl Render for DedupReview {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let selected = self.rows.iter().filter(|r| r.selected).count();
-        let all = selected == self.rows.len();
-        let header = h_flex()
-            .gap_3()
-            .px_2()
-            .text_xs()
-            .text_color(muted)
-            .child(
-                Checkbox::new("dup-all")
-                    .checked(all)
-                    .indeterminate(selected > 0 && !all)
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        for row in &mut this.rows {
-                            row.selected = *checked;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(div().flex_1().child("TITRE 1 · GARDÉ"))
-            // the width of the swap button
-            .child(div().w(px(28.)))
-            .child(div().flex_1().child("TITRE 2 · DÉPLACÉ"))
-            .child(div().w(px(160.)).child("INFOS"));
+        let moving = self.files().len();
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -146,14 +150,14 @@ impl Render for DedupReview {
         v_flex()
             .gap_3()
             .child(div().text_sm().text_color(muted).child(
-                "Les fichiers cochés de la colonne « Titre 2 » vont dans duplicates/ \
-                 (rien n'est supprimé). ⇄ change le fichier gardé.",
+                "Cliquez la version à garder : les autres vont dans duplicates/ \
+                 (rien n'est supprimé). Recliquez-la pour tout garder. \
+                 Par défaut, la meilleure note est gardée.",
             ))
-            .child(header)
             .child(
                 v_flex()
                     .id("dup-rows")
-                    .max_h(px(360.))
+                    .max_h(px(420.))
                     .overflow_y_scrollbar()
                     .children(rows),
             )
@@ -168,29 +172,20 @@ impl Render for DedupReview {
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        Button::new("dup-all-clean")
-                            .outline()
-                            .label("Tout nettoyer")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.clean(true, window, cx)),
-                            ),
-                    )
-                    .child(
                         Button::new("dup-clean")
                             .primary()
-                            .label(format!("Nettoyer la sélection ({selected})"))
-                            .disabled(selected == 0)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.clean(false, window, cx)),
-                            ),
+                            .label(format!("Déplacer {moving} fichier(s)"))
+                            .disabled(moving == 0)
+                            .on_click(cx.listener(|this, _, window, cx| this.clean(window, cx))),
                     ),
             )
     }
 }
 
-/// Title on top; folder, length, size and format below.
-fn song_cell(file: &SongFile, root: &Path, cx: &App) -> Div {
-    let muted = cx.theme().muted_foreground;
+/// One version: grade and title on top; folder, length, size and format
+/// below. `kept`: Some(true) highlighted, Some(false) moved, None all kept.
+fn song_card(file: &SongFile, kept: Option<bool>, root: &Path, cx: &App) -> Div {
+    let theme = cx.theme();
     let title = file
         .path
         .file_stem()
@@ -207,30 +202,92 @@ fn song_cell(file: &SongFile, root: &Path, cx: &App) -> Div {
         .extension()
         .map(|e| e.to_string_lossy().to_uppercase())
         .unwrap_or_default();
-    v_flex()
-        .gap_0p5()
-        .child(div().text_sm().truncate().child(title))
-        .child(div().text_xs().text_color(muted).truncate().child(format!(
-            "{folder} · {} · {} · {format}",
-            minutes(file.seconds),
-            format_size(file.bytes)
-        )))
+    let (grade, grade_color) = match file.grade {
+        Some(g) => (g.as_str(), grade_color(g, cx)),
+        None => ("–", theme.muted_foreground),
+    };
+    let (status, status_color) = match kept {
+        Some(true) => ("GARDÉ", theme.primary),
+        Some(false) => ("→ duplicates/", theme.muted_foreground),
+        None => ("gardé", theme.muted_foreground),
+    };
+    let card = v_flex()
+        .flex_1()
+        .min_w(px(220.))
+        .gap_1()
+        .px_3()
+        .py_2()
+        .rounded(theme.radius_lg)
+        .border_2()
+        .cursor_pointer()
+        .child(
+            h_flex()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(22.))
+                        .text_center()
+                        .text_sm()
+                        .font_semibold()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(grade_color)
+                        .text_color(grade_color)
+                        .child(grade),
+                )
+                .child(div().flex_1().min_w_0().text_sm().truncate().child(title))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .font_semibold()
+                        .text_color(status_color)
+                        .child(status),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .truncate()
+                .child(format!(
+                    "{folder} · {} · {} · {format}",
+                    minutes(file.seconds),
+                    format_size(file.bytes)
+                )),
+        );
+    if kept == Some(true) {
+        card.border_color(theme.primary)
+            .bg(theme.primary.opacity(0.12))
+    } else {
+        let hover = theme.list_hover;
+        card.border_color(theme.border)
+            .opacity(if kept == Some(false) { 0.7 } else { 1.0 })
+            .hover(move |s| s.bg(hover))
+    }
 }
 
-/// Why the two files were paired, and how far apart their lengths are.
-fn info_cell(pair: &DuplicatePair, cx: &App) -> Div {
+/// Why the files were grouped, and how far apart their lengths are.
+fn info_cell(row: &Row, cx: &App) -> Div {
     let theme = cx.theme();
-    let (label, color) = match pair.kind {
+    let group = &row.group;
+    let (label, color) = match group.kind {
         DuplicateKind::Exact => ("Son identique".to_string(), theme.success),
         DuplicateKind::SameTitle => ("Même titre".to_string(), theme.warning),
         DuplicateKind::Laya(p) => (format!("Laya {:.0} %", p * 100.0), theme.warning),
     };
-    let detail = match pair.kind {
+    let detail = match group.kind {
         DuplicateKind::Exact => "Copie exacte".to_string(),
         _ => {
-            let gap = (pair.keep.seconds - pair.remove.seconds).abs();
+            let lengths = group.files.iter().map(|f| f.seconds);
+            let gap = lengths.clone().fold(f64::MIN, f64::max) - lengths.fold(f64::MAX, f64::min);
             format!("À vérifier · Δ {} s", format!("{gap:.1}").replace('.', ","))
         }
+    };
+    let detail = match row.keep {
+        Some(_) => detail,
+        None => "Tout gardé".to_string(),
     };
     v_flex()
         .gap_0p5()

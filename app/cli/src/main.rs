@@ -224,9 +224,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let settings = Settings::load();
             let outcome = job::run(Task::FindDuplicates, &lib, settings.clone(), json)?;
             let mut files: Vec<PathBuf> = outcome
-                .pairs
-                .into_iter()
-                .map(|pair| pair.remove.path)
+                .groups
+                .iter()
+                .flat_map(|group| group.copies().map(|copy| copy.path.clone()))
                 .collect();
             files.sort();
             files.dedup();
