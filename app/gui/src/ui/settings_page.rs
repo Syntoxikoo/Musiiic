@@ -30,12 +30,21 @@ impl MusicApp {
         v_flex()
             .gap_3()
             .child(
-                h_flex().child(
-                    Button::new("settings-back")
-                        .ghost()
-                        .label("← Retour")
-                        .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
-                ),
+                h_flex()
+                    .justify_between()
+                    .child(
+                        Button::new("settings-back")
+                            .ghost()
+                            .label("← Retour")
+                            .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
+                    )
+                    .child(
+                        Button::new("tour-again")
+                            .ghost()
+                            .icon(IconName::Info)
+                            .label("Revoir le tutoriel")
+                            .on_click(cx.listener(|app, _, _, cx| app.start_tour(cx))),
+                    ),
             )
             .child(
                 div()

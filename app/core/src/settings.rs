@@ -48,6 +48,10 @@ pub struct Settings {
     pub font_size: u32,
     /// A key of the UI's accent list; anything else is the theme's own colour.
     pub accent: String,
+
+    // ---- tutorial
+    /// The guided tour was finished or skipped: it no longer opens at launch.
+    pub tutorial_done: bool,
 }
 
 impl Default for Settings {
@@ -67,6 +71,7 @@ impl Default for Settings {
             font_family: String::new(),
             font_size: 16,
             accent: DEFAULT_ACCENT.into(),
+            tutorial_done: false,
         }
     }
 }
@@ -119,5 +124,6 @@ mod tests {
         assert_eq!(s.main_folder, library::DEFAULT_MAIN_FOLDER);
         assert_eq!(s.speed, DEFAULT_SPEED);
         assert!(s.theme.is_empty() && s.cookies_browser.is_empty() && s.cookies_file.is_empty());
+        assert!(!s.tutorial_done);
     }
 }
