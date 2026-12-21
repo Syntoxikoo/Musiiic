@@ -17,7 +17,7 @@ use music_core::dedup::{DuplicateGroup, DuplicateKind, SongFile};
 use music_core::jobs;
 
 use super::bin_songs::grade_color;
-use super::{MusicApp, format_size, minutes};
+use super::{MusicApp, decimal, format_size, minutes};
 
 impl MusicApp {
     pub(super) fn review_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -28,15 +28,16 @@ impl MusicApp {
                 group,
             })
             .collect();
-        let title = format!("{} doublon(s) trouvé(s)", rows.len());
+        let count = rows.len();
         let app = cx.entity().downgrade();
         let root = self.library.root.clone();
         let review = cx.new(|_| DedupReview { app, root, rows });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(title.clone())
-                .w(px(900.))
-                .child(review.clone())
+            let title = match count {
+                1 => ts!("dedup.title_one", count = 1),
+                n => ts!("dedup.title", count = n),
+            };
+            dialog.title(title).w(px(900.)).child(review.clone())
         });
     }
 }
@@ -149,11 +150,7 @@ impl Render for DedupReview {
 
         v_flex()
             .gap_3()
-            .child(div().text_sm().text_color(muted).child(
-                "Cliquez la version à garder : les autres vont dans duplicates/ \
-                 (rien n'est supprimé). Recliquez-la pour tout garder. \
-                 Par défaut, la meilleure note est gardée.",
-            ))
+            .child(div().text_sm().text_color(muted).child(ts!("dedup.help")))
             .child(
                 v_flex()
                     .id("dup-rows")
@@ -168,13 +165,16 @@ impl Render for DedupReview {
                     .child(
                         Button::new("dup-cancel")
                             .ghost()
-                            .label("Annuler")
+                            .label(t!("common.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("dup-clean")
                             .primary()
-                            .label(format!("Déplacer {moving} fichier(s)"))
+                            .label(match moving {
+                                1 => t!("dedup.move_one", count = 1),
+                                n => t!("dedup.move", count = n),
+                            })
                             .disabled(moving == 0)
                             .on_click(cx.listener(|this, _, window, cx| this.clean(window, cx))),
                     ),
@@ -207,9 +207,9 @@ fn song_card(file: &SongFile, kept: Option<bool>, root: &Path, cx: &App) -> Div 
         None => ("–", theme.muted_foreground),
     };
     let (status, status_color) = match kept {
-        Some(true) => ("GARDÉ", theme.primary),
-        Some(false) => ("→ duplicates/", theme.muted_foreground),
-        None => ("gardé", theme.muted_foreground),
+        Some(true) => (ts!("dedup.kept"), theme.primary),
+        Some(false) => ("→ duplicates/".into(), theme.muted_foreground),
+        None => (ts!("dedup.kept_all"), theme.muted_foreground),
     };
     let card = v_flex()
         .flex_1()
@@ -273,21 +273,24 @@ fn info_cell(row: &Row, cx: &App) -> Div {
     let theme = cx.theme();
     let group = &row.group;
     let (label, color) = match group.kind {
-        DuplicateKind::Exact => ("Son identique".to_string(), theme.success),
-        DuplicateKind::SameTitle => ("Même titre".to_string(), theme.warning),
-        DuplicateKind::Laya(p) => (format!("Laya {:.0} %", p * 100.0), theme.warning),
+        DuplicateKind::Exact => (ts!("dedup.same_audio"), theme.success),
+        DuplicateKind::SameTitle => (ts!("dedup.same_title"), theme.warning),
+        DuplicateKind::Laya(p) => (
+            ts!("dedup.laya", percent = format!("{:.0}", p * 100.0)),
+            theme.warning,
+        ),
     };
     let detail = match group.kind {
-        DuplicateKind::Exact => "Copie exacte".to_string(),
+        DuplicateKind::Exact => ts!("dedup.exact_copy"),
         _ => {
             let lengths = group.files.iter().map(|f| f.seconds);
             let gap = lengths.clone().fold(f64::MIN, f64::max) - lengths.fold(f64::MAX, f64::min);
-            format!("À vérifier · Δ {} s", format!("{gap:.1}").replace('.', ","))
+            ts!("dedup.to_check", gap = decimal(&format!("{gap:.1}")))
         }
     };
     let detail = match row.keep {
         Some(_) => detail,
-        None => "Tout gardé".to_string(),
+        None => ts!("dedup.all_kept"),
     };
     v_flex()
         .gap_0p5()

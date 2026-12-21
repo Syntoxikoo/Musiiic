@@ -80,7 +80,10 @@ pub struct SongFile {
 /// `use_laya`: also ask Laya about near-matching titles (downloads it if missing).
 pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::Result<()> {
     let files = lib.audio_files();
-    out.info(format!("{} morceaux à analyser", files.len()));
+    out.info(match files.len() {
+        1 => t!("dedup.to_analyze_one"),
+        n => t!("dedup.to_analyze_other", count = n),
+    });
     let lengths: HashMap<PathBuf, f64> = files
         .par_iter()
         .map(|p| (p.clone(), library::duration(p)))
@@ -91,10 +94,7 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
     let mut by_hash: HashMap<[u8; 32], Vec<&PathBuf>> = HashMap::new();
     if !candidates.is_empty() {
         let ffmpeg = tools::ensure_blocking(out)?.ffmpeg;
-        out.info(format!(
-            "Comparaison du son de {} fichiers de même durée…",
-            candidates.len()
-        ));
+        out.info(t!("dedup.comparing_audio", count = candidates.len()));
         let mut same_start: Vec<&PathBuf> = hash_all(&ffmpeg, &candidates, Some(OPENING_S), out)
             .into_values()
             .filter(|g| g.len() > 1)
@@ -102,10 +102,7 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
             .collect();
         same_start.sort();
         if !same_start.is_empty() {
-            out.info(format!(
-                "{} fichiers commencent pareil : comparaison complète…",
-                same_start.len()
-            ));
+            out.info(t!("dedup.same_start", count = same_start.len()));
             by_hash = hash_all(&ffmpeg, &same_start, None, out);
         }
     }
@@ -158,15 +155,23 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
     let mut groups: Vec<DuplicateGroup> = exact
         .iter()
         .map(|g| group(DuplicateKind::Exact, g))
-        .chain(same_title.iter().map(|g| group(DuplicateKind::SameTitle, g)))
+        .chain(
+            same_title
+                .iter()
+                .map(|g| group(DuplicateKind::SameTitle, g)),
+        )
         .collect();
     for &(a, b, p) in &laya {
-        groups.push(group(DuplicateKind::Laya(p as f32), &[a.clone(), b.clone()]));
+        groups.push(group(
+            DuplicateKind::Laya(p as f32),
+            &[a.clone(), b.clone()],
+        ));
     }
 
     let summary = match groups.len() {
-        0 => "Aucun doublon trouvé".to_string(),
-        n => format!("{n} doublon(s) trouvé(s)"),
+        0 => t!("dedup.found_none").to_string(),
+        1 => t!("dedup.found_one").to_string(),
+        n => t!("dedup.found_other", count = n).to_string(),
     };
     for group in groups {
         out.emit(Event::Duplicate(group));
@@ -197,7 +202,11 @@ pub fn move_to_duplicates(lib: &Library, files: &[PathBuf], out: &Emitter) -> an
         moved += 1;
     }
     out.emit(Event::Done {
-        summary: format!("{moved} fichier(s) déplacé(s) dans duplicates/"),
+        summary: match moved {
+            1 => t!("dedup.moved_one"),
+            n => t!("dedup.moved_other", count = n),
+        }
+        .into(),
         can_apply: false,
     });
     Ok(())
@@ -227,7 +236,7 @@ fn hash_all<'a>(
     for (path, hash) in paths.iter().zip(hashes) {
         match hash {
             Ok(hash) => groups.entry(hash).or_default().push(path),
-            Err(e) => out.info(format!("{} : illisible ({e})", file_name(path))),
+            Err(e) => out.info(t!("dedup.unreadable", file = file_name(path), error = e)),
         }
     }
     groups
@@ -308,10 +317,10 @@ fn load_laya() -> anyhow::Result<laya::Agent> {
 
 /// Download Laya when it is turned on, rather than during the next duplicate scan.
 pub fn fetch_classifier(out: &Emitter) -> anyhow::Result<()> {
-    out.info("Téléchargement du modèle Laya (≈ 840 Mo), puis vérification…");
-    load_laya().map_err(|e| anyhow::anyhow!("Laya indisponible : {e}"))?;
+    out.info(t!("dedup.downloading_laya"));
+    load_laya().map_err(|e| anyhow::anyhow!("{}", t!("dedup.laya_unavailable", error = e)))?;
     out.emit(Event::Done {
-        summary: "Classificateur Laya prêt".into(),
+        summary: t!("dedup.laya_ready").into(),
         can_apply: false,
     });
     Ok(())
@@ -348,15 +357,14 @@ fn judge_with_laya<'a>(
     pairs: &[(&'a PathBuf, &'a PathBuf)],
     out: &Emitter,
 ) -> Vec<(&'a PathBuf, &'a PathBuf, f64)> {
-    out.info(format!(
-        "Laya : {} paire(s) de titres proches à comparer. Chargement du modèle \
-         (≈ 840 Mo téléchargés la première fois)…",
-        pairs.len()
-    ));
+    out.info(match pairs.len() {
+        1 => t!("dedup.laya_pairs_one"),
+        n => t!("dedup.laya_pairs_other", count = n),
+    });
     let agent = match load_laya() {
         Ok(agent) => agent,
         Err(e) => {
-            out.info(format!("Laya indisponible, comparaison ignorée ({e})"));
+            out.info(t!("dedup.laya_skipped", error = e));
             return Vec::new();
         }
     };

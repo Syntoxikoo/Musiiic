@@ -21,7 +21,7 @@ use music_core::jobs;
 use music_core::quality::Grade;
 
 use super::quality_chart::{Metric, num};
-use super::{MusicApp, format_size, minutes, parse_details};
+use super::{MusicApp, details_table, format_size, minutes};
 
 impl MusicApp {
     /// List the songs in bar `bin` of the chart; nothing for an empty bar.
@@ -42,7 +42,7 @@ impl MusicApp {
                 .total_cmp(&metric.sort_key(&b.report))
                 .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
         });
-        let title = format!("{} morceau(x) · {}", songs.len(), metric.names(bin).1);
+        let count = songs.len();
         let app = cx.entity();
         let list = cx.new(|cx| SongList {
             app: app.downgrade(),
@@ -53,8 +53,14 @@ impl MusicApp {
             // the search button waits for the running job to end
             _follow_app: cx.observe(&app, |_, _, cx| cx.notify()),
         });
+        // the title is looked up at each render, so it follows a change of language
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title(title.clone()).w(px(720.)).child(list.clone())
+            let name = metric.names(bin).1;
+            let title = match count {
+                1 => ts!("bin.title_one", count = 1, bin = name),
+                n => ts!("bin.title", count = n, bin = name),
+            };
+            dialog.title(title).w(px(720.)).child(list.clone())
         });
     }
 }
@@ -217,24 +223,20 @@ impl Render for SongList {
                         cx.notify();
                     })),
             )
-            .child(div().flex_1().child("TOUT SÉLECTIONNER"));
+            .child(div().flex_1().child(ts!("bin.select_all")));
         let search = Button::new("bin-upgrade")
             .primary()
-            .label(format!("Chercher une meilleure version ({selected})"))
+            .label(t!("bin.search", count = selected))
             .disabled(selected == 0 || busy)
             .on_click(cx.listener(|this, _, window, cx| this.upgrade(window, cx)));
         let search = if busy {
-            search.tooltip("Une tâche est déjà en cours")
+            search.tooltip(ts!("bin.busy"))
         } else {
             search
         };
         v_flex()
             .gap_3()
-            .child(div().text_sm().text_color(muted).child(
-                "Cochez des morceaux pour chercher sur YouTube une meilleure version du même \
-                 enregistrement : elle prend leur place, l'ancien fichier va dans replaced/. \
-                 Survolez un morceau pour voir toute son analyse.",
-            ))
+            .child(div().text_sm().text_color(muted).child(ts!("bin.help")))
             .child(header)
             .child(
                 v_flex()
@@ -248,9 +250,14 @@ impl Render for SongList {
                     .gap_3()
                     .justify_between()
                     // wraps, so the buttons keep their width
-                    .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().warning).child(
-                        "Fermez Rekordbox avant : ses morceaux gardent repères et playlists.",
-                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_xs()
+                            .text_color(cx.theme().warning)
+                            .child(ts!("bin.close_rekordbox")),
+                    )
                     .child(
                         h_flex()
                             .flex_none()
@@ -258,7 +265,7 @@ impl Render for SongList {
                             .child(
                                 Button::new("bin-close")
                                     .ghost()
-                                    .label("Fermer")
+                                    .label(t!("common.close"))
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
                             .child(search),
@@ -281,13 +288,13 @@ pub(super) fn grade_color(grade: Grade, cx: &App) -> Hsla {
 fn details(song: &Song, root: &Path, cx: &App) -> Div {
     let r = &song.report;
     let channels = match r.channels {
-        1 => "mono".to_string(),
-        2 => "stéréo".to_string(),
-        n => format!("{n} canaux"),
+        1 => t!("bin.mono"),
+        2 => t!("bin.stereo"),
+        n => t!("bin.channels", count = n),
     };
     // a cutoff at Nyquist means no encoder low-pass was found
     let cutoff = if r.cutoff_hz >= r.sample_rate / 2 {
-        "aucune".to_string()
+        t!("bin.no_cutoff").into_owned()
     } else {
         format!("{} kHz", num(r.cutoff_hz as f64 / 1000.))
     };
@@ -295,22 +302,32 @@ fn details(song: &Song, root: &Path, cx: &App) -> Div {
         .map(|m| format_size(m.len()))
         .unwrap_or_else(|_| "?".into());
     let path = song.path.strip_prefix(root).unwrap_or(&song.path);
-    let lines = [
-        format!("Note : {}", song.grade),
-        format!(
-            "Format : {} · {} kHz · {channels}",
-            r.codec,
-            num(r.sample_rate as f64 / 1000.)
+    // Loudness, LRA and true peak are the same in every language
+    let rows = [
+        (t!("bin.grade"), song.grade.to_string()),
+        (
+            t!("bin.format"),
+            format!(
+                "{} · {} kHz · {channels}",
+                r.codec,
+                num(r.sample_rate as f64 / 1000.)
+            ),
         ),
-        format!("Durée : {}", minutes(r.duration_s)),
-        format!("Taille : {size}"),
-        format!("Débit : {} kb/s", r.bitrate_kbps),
-        format!("Loudness : {} LUFS", num(r.integrated_lufs)),
-        format!("LRA : {} LU", num(r.lra)),
-        format!("True peak : {} dBTP", num(r.true_peak_dbtp)),
-        format!("Coupure : {cutoff}"),
-        format!("Audio manquant : {} s", num(r.missing_s)),
-        format!("Paquets corrompus : {}", r.bad_packets),
+        (t!("bin.duration"), minutes(r.duration_s)),
+        (t!("bin.size"), size),
+        (t!("bin.bitrate"), format!("{} kb/s", r.bitrate_kbps)),
+        (
+            "Loudness".into(),
+            format!("{} LUFS", num(r.integrated_lufs)),
+        ),
+        ("LRA".into(), format!("{} LU", num(r.lra))),
+        (
+            "True peak".into(),
+            format!("{} dBTP", num(r.true_peak_dbtp)),
+        ),
+        (t!("bin.cutoff"), cutoff),
+        (t!("bin.missing_audio"), format!("{} s", num(r.missing_s))),
+        (t!("bin.bad_packets"), r.bad_packets.to_string()),
     ];
     v_flex()
         .w(px(320.))
@@ -322,5 +339,9 @@ fn details(song: &Song, root: &Path, cx: &App) -> Div {
                 .text_color(cx.theme().muted_foreground)
                 .child(path.display().to_string()),
         )
-        .child(parse_details(&lines, cx))
+        .child(details_table(
+            rows.iter()
+                .map(|(label, value)| (label.as_ref(), value.as_str())),
+            cx,
+        ))
 }

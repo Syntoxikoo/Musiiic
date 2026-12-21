@@ -47,27 +47,38 @@ struct Ppth {
 }
 
 fn be32(data: &[u8], at: usize) -> Result<usize> {
-    let bytes = data.get(at..at + 4).context("fichier ANLZ tronqué")?;
+    let bytes = data
+        .get(at..at + 4)
+        .context(t!("rekordbox.anlz_truncated"))?;
     Ok(u32::from_be_bytes(bytes.try_into()?) as usize)
 }
 
 fn find_ppth(data: &[u8]) -> Result<(usize, Ppth)> {
-    ensure!(data.starts_with(b"PMAI"), "pas un fichier ANLZ");
+    ensure!(
+        data.starts_with(b"PMAI"),
+        "{}",
+        t!("rekordbox.anlz_not_anlz")
+    );
     let (len_header, len_file) = (be32(data, 4)?, be32(data, 8)?);
-    ensure!(len_file <= data.len(), "fichier ANLZ tronqué");
+    ensure!(len_file <= data.len(), "{}", t!("rekordbox.anlz_truncated"));
     let mut i = len_header;
     while i < len_file {
         let len_tag = be32(data, i + 8)?;
         ensure!(
             len_tag >= 12 && i + len_tag <= len_file,
-            "tag ANLZ invalide"
+            "{}",
+            t!("rekordbox.anlz_bad_tag")
         );
         if &data[i..i + 4] == b"PPTH" {
-            ensure!(be32(data, i + 4)? == 16, "tag PPTH inattendu");
+            ensure!(
+                be32(data, i + 4)? == 16,
+                "{}",
+                t!("rekordbox.ppth_unexpected")
+            );
             let len_path = be32(data, i + 12)?;
             let raw = data
                 .get(i + 16..i + 16 + len_path.saturating_sub(2))
-                .context("tag PPTH tronqué")?;
+                .context(t!("rekordbox.ppth_truncated"))?;
             let units: Vec<u16> = raw
                 .as_chunks::<2>()
                 .0
@@ -88,7 +99,7 @@ fn find_ppth(data: &[u8]) -> Result<(usize, Ppth)> {
         }
         i += len_tag;
     }
-    bail!("pas de tag PPTH")
+    bail!("{}", t!("rekordbox.ppth_missing"))
 }
 
 #[cfg(test)]

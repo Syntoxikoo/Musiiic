@@ -1,5 +1,6 @@
 //! The UI's copy of the settings, in a GPUI global. Each change is saved to
-//! the file and restyles the app if it touched the look.
+//! the file and restyles the app if it touched the look, or relabels it if it
+//! changed the language.
 
 use gpui_kit::{App, Global};
 
@@ -13,7 +14,9 @@ impl Global for Current {}
 /// Load the themes and the settings, and apply the look. After `gpui_kit::init`.
 pub fn init(cx: &mut App) {
     theme::load_builtin_themes(cx);
-    cx.set_global(Current(Settings::load()));
+    let settings = Settings::load();
+    music_core::set_language(&settings.language);
+    cx.set_global(Current(settings));
     // after gpui-kit has reloaded the active theme from the changed registry
     cx.defer(|cx| theme::apply_look(&get(cx).clone(), cx));
 }
@@ -31,12 +34,19 @@ pub fn update(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         return;
     }
     if let Err(e) = settings.save() {
-        eprintln!("paramètres non enregistrés : {e:#}");
+        eprintln!("{}", t!("settings.not_saved", error = format!("{e:#}")));
     }
     if !same_look(&settings, &before) {
         theme::apply_look(&settings, cx);
     }
+    let relabel = settings.language != before.language;
+    if relabel {
+        music_core::set_language(&settings.language);
+    }
     cx.set_global(Current(settings));
+    if relabel {
+        cx.refresh_windows();
+    }
 }
 
 fn same_look(a: &Settings, b: &Settings) -> bool {

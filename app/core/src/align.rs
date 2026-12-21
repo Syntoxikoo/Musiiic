@@ -145,11 +145,14 @@ pub async fn decode(ffmpeg: &Path, path: &Path, seconds: f64) -> anyhow::Result<
         .kill_on_drop(true)
         .output()
         .await
-        .context("ffmpeg n'a pas démarré")?;
+        .context(t!("align.ffmpeg_not_started"))?;
     if !output.status.success() {
         bail!(
-            "décodage échoué : {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "{}",
+            t!(
+                "align.decode_failed",
+                error = String::from_utf8_lossy(&output.stderr).trim()
+            )
         );
     }
     Ok(output

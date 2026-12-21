@@ -57,7 +57,7 @@ async fn download_all_async(
     out.emit(Event::Start { total: songs.len() });
     if songs.is_empty() {
         out.emit(Event::Done {
-            summary: "Rien à télécharger".into(),
+            summary: t!("download.nothing").into(),
             can_apply: false,
         });
         return Ok(());
@@ -125,9 +125,14 @@ async fn download_all_async(
             }
         }
     }
-    let mut summary = format!("{ok} téléchargé(s), {failed} échec(s)");
+    let mut summary = t!("download.summary", ok = ok, failed = failed).to_string();
     if handled < total {
-        summary = format!("Arrêté : {summary}, {} restant(s)", total - handled);
+        summary = t!(
+            "download.stopped",
+            summary = summary,
+            remaining = total - handled
+        )
+        .to_string();
     }
     out.emit(Event::Done {
         summary,
@@ -149,13 +154,19 @@ pub(crate) async fn downloader(
     if !settings.cookies_file.is_empty() {
         let file = PathBuf::from(&settings.cookies_file);
         if !file.is_file() {
-            bail!("fichier de cookies introuvable : {}", file.display());
+            bail!(
+                "{}",
+                t!("download.cookies_not_found", path = file.display())
+            );
         }
         builder = builder.with_cookies(file);
     } else if !settings.cookies_browser.is_empty() {
         builder = builder.with_cookies_from_browser(&settings.cookies_browser);
     }
-    let downloader = builder.build().await.context("yt-dlp n'a pas démarré")?;
+    let downloader = builder
+        .build()
+        .await
+        .context(t!("download.yt_dlp_not_started"))?;
     Ok((downloader, at_once))
 }
 
@@ -176,10 +187,16 @@ async fn download_one(
 ) -> anyhow::Result<PathBuf> {
     let (query, index) = (song.query.as_str(), song.index);
     let video = if query.starts_with("http://") || query.starts_with("https://") {
-        let video = downloader.fetch_video_infos(query.to_string()).await.map_err(|e| {
-            eprintln!("{query}: {e}");
-            anyhow::anyhow!("vidéo introuvable ({})", search::short_error(&e))
-        })?;
+        let video = downloader
+            .fetch_video_infos(query.to_string())
+            .await
+            .map_err(|e| {
+                eprintln!("{query}: {e}");
+                anyhow::anyhow!(
+                    "{}",
+                    t!("download.video_not_found", error = search::short_error(&e))
+                )
+            })?;
         if let Some(why) = search::rejected(&video.title, video.duration.unwrap_or(0), settings) {
             bail!(why.to_string());
         }
@@ -201,7 +218,7 @@ async fn download_one(
     // with the same name gets another one.
     let target = library::unique_target(main, &name);
     std::fs::File::create_new(&target)
-        .with_context(|| format!("impossible de créer {}", target.display()))?;
+        .with_context(|| t!("download.create_failed", path = target.display()))?;
     let unfinished = Unfinished(&target);
     encode(
         ffmpeg,
@@ -244,7 +261,7 @@ pub(crate) async fn download_audio(
         .with_progress(progress)
         .execute()
         .await
-        .map_err(|e| anyhow::anyhow!("téléchargement échoué ({e})"))?;
+        .map_err(|e| anyhow::anyhow!("{}", t!("download.download_failed", error = e)))?;
     Ok(())
 }
 
@@ -288,7 +305,7 @@ pub(crate) async fn encode(
         "flac" => &["-c:a", "flac", "-sample_fmt", "s16"],
         "wav" => &["-c:a", "pcm_s16le"],
         "aiff" | "aif" => &["-c:a", "pcm_s16be"],
-        other => bail!("format {other} inconnu (mp3, m4a, opus, flac, wav ou aiff)"),
+        other => bail!("{}", t!("download.unknown_format", format = other)),
     };
     let mut command = tools::command(ffmpeg);
     command
@@ -304,11 +321,14 @@ pub(crate) async fn encode(
         .kill_on_drop(true)
         .output()
         .await
-        .context("ffmpeg n'a pas démarré")?;
+        .context(t!("align.ffmpeg_not_started"))?;
     if !result.status.success() {
         bail!(
-            "conversion échouée : {}",
-            String::from_utf8_lossy(&result.stderr).trim()
+            "{}",
+            t!(
+                "download.encode_failed",
+                error = String::from_utf8_lossy(&result.stderr).trim()
+            )
         );
     }
     Ok(())

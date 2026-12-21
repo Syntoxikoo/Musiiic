@@ -43,7 +43,7 @@ pub fn load_builtin_themes(cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     for json in BUILTIN_THEMES {
         if let Err(e) = registry.load_themes_from_str(json) {
-            eprintln!("thème ignoré : {e:#}");
+            eprintln!("{}", t!("settings.theme_skipped", error = format!("{e:#}")));
         }
     }
 }
@@ -52,59 +52,68 @@ pub fn load_builtin_themes(cx: &mut App) {
 /// registered theme, light ones before dark ones.
 pub fn theme_options(cx: &App) -> Vec<(SharedString, SharedString)> {
     let themes = ThemeRegistry::global(cx).sorted_themes();
-    std::iter::once((SharedString::default(), "Système (clair ou sombre)".into()))
+    std::iter::once((SharedString::default(), ts!("settings.theme_system")))
         .chain(themes.into_iter().map(|t| (t.name.clone(), t.name.clone())))
         .collect()
 }
 
-/// A main colour: key, French name, and the button colours (normal, hover, pressed).
+/// A main colour: key, the key of its name in `locales/app.yml` (looked up
+/// when shown, so it follows the language), and the button colours (normal,
+/// hover, pressed).
 pub struct Accent {
     pub key: &'static str,
-    pub name: &'static str,
+    pub name_key: &'static str,
     pub colors: Option<[&'static str; 3]>,
+}
+
+impl Accent {
+    /// The colour's name in the UI's language.
+    pub fn name(&self) -> SharedString {
+        ts!(self.name_key)
+    }
 }
 
 pub const ACCENTS: &[Accent] = &[
     Accent {
         key: DEFAULT_ACCENT,
-        name: "Celle du thème",
+        name_key: "settings.accent_theme",
         colors: None,
     },
     Accent {
         key: "blue",
-        name: "Bleu",
+        name_key: "settings.accent_blue",
         colors: Some(["#2563eb", "#3b82f6", "#1d4ed8"]),
     },
     Accent {
         key: "violet",
-        name: "Violet",
+        name_key: "settings.accent_violet",
         colors: Some(["#7c3aed", "#8b5cf6", "#6d28d9"]),
     },
     Accent {
         key: "green",
-        name: "Vert",
+        name_key: "settings.accent_green",
         colors: Some(["#16a34a", "#22c55e", "#15803d"]),
     },
     Accent {
         key: "orange",
-        name: "Orange",
+        name_key: "settings.accent_orange",
         colors: Some(["#ea580c", "#f97316", "#c2410c"]),
     },
     Accent {
         key: "pink",
-        name: "Rose",
+        name_key: "settings.accent_pink",
         colors: Some(["#db2777", "#ec4899", "#be185d"]),
     },
     Accent {
         key: "red",
-        name: "Rouge",
+        name_key: "settings.accent_red",
         colors: Some(["#dc2626", "#ef4444", "#b91c1c"]),
     },
 ];
 
 /// Theme, font and main colour.
 ///
-/// "Système" (no theme, or one no longer registered) uses the default light
+/// "System" (no theme, or one no longer registered) uses the default light
 /// and dark themes and follows the system (see `MusicApp::new`). A chosen
 /// theme fills both slots, so the system switching changes nothing.
 pub fn apply_look(settings: &Settings, cx: &mut App) {
@@ -165,5 +174,13 @@ mod tests {
             .sum();
         assert_eq!(registry.themes().len(), total);
         assert!(registry.themes().contains_key("Tokyo Night"));
+    }
+
+    /// A key missing from the locales would show as "<locale>.<key>".
+    #[test]
+    fn accent_names_are_translated() {
+        for accent in ACCENTS {
+            assert!(!accent.name().ends_with(accent.name_key), "{}", accent.key);
+        }
     }
 }

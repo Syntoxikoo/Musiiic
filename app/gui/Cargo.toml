@@ -13,6 +13,9 @@ music_core = { path = "../core" }
 # GPUI + components (gpui-component) + icons, in one crate. It pins gpui 0.3 with
 # runtime_shaders, so no Xcode/Metal compiler is needed on macOS.
 gpui-kit = "1"
+# the UI text in French and English (gui/locales/app.yml); gpui-component
+# already uses it, so its own widgets follow the same language
+rust-i18n = "4"
 
 # the Dock icon (main.rs); both crates are already in the tree through GPUI
 [target.'cfg(target_os = "macos")'.dependencies]

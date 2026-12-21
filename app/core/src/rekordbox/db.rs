@@ -49,7 +49,7 @@ pub struct Db {
 impl Db {
     pub fn open(path: &Path, write: bool) -> Result<Self> {
         if !path.is_file() {
-            bail!("le fichier '{}' n'existe pas", path.display());
+            bail!("{}", t!("rekordbox.file_missing", path = path.display()));
         }
         let flags = if write {
             OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -181,11 +181,11 @@ impl Db {
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| anyhow!("agentRegistry.localUpdateCount introuvable"))?;
+            .ok_or_else(|| anyhow!("{}", t!("rekordbox.no_update_count")))?;
         for track in tracks {
             usn += changes(track);
             if write(&tx, track, usn, &now)? != 1 {
-                bail!("morceau {} introuvable dans la base", track.id());
+                bail!("{}", t!("rekordbox.track_not_found", id = track.id()));
             }
         }
         if !tracks.is_empty() {
@@ -220,14 +220,16 @@ impl Track for FileUpdate {
 /// Where Rekordbox 6/7 keeps master.db, as written in rekordboxAgent's options.json.
 pub fn default_db_path() -> Result<PathBuf> {
     let app_data = if cfg!(windows) {
-        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA non défini")?)
+        PathBuf::from(
+            std::env::var_os("APPDATA").context(t!("rekordbox.env_unset", name = "APPDATA"))?,
+        )
     } else {
-        PathBuf::from(std::env::var_os("HOME").context("HOME non défini")?)
+        PathBuf::from(std::env::var_os("HOME").context(t!("rekordbox.env_unset", name = "HOME"))?)
             .join("Library/Application Support")
     };
     let options = app_data.join("Pioneer/rekordboxAgent/storage/options.json");
     let text = std::fs::read_to_string(&options)
-        .with_context(|| format!("lecture de '{}'", options.display()))?;
+        .with_context(|| t!("rekordbox.read", path = options.display()))?;
     let json: serde_json::Value = serde_json::from_str(&text)?;
     json["options"]
         .as_array()
@@ -236,7 +238,7 @@ pub fn default_db_path() -> Result<PathBuf> {
         .find(|o| o[0] == "db-path")
         .and_then(|o| o[1].as_str())
         .map(PathBuf::from)
-        .with_context(|| format!("pas de db-path dans '{}'", options.display()))
+        .with_context(|| t!("rekordbox.no_db_path", path = options.display()))
 }
 
 pub fn rekordbox_running() -> bool {
@@ -313,8 +315,8 @@ fn database_key() -> Result<String> {
         .zip(BLOB_KEY.iter().cycle())
         .map(|(b, k)| b ^ k)
         .collect();
-    let plain =
-        miniz_oxide::inflate::decompress_to_vec_zlib(&xored).map_err(|e| anyhow!("clé : {e:?}"))?;
+    let plain = miniz_oxide::inflate::decompress_to_vec_zlib(&xored)
+        .map_err(|e| anyhow!("{}", t!("rekordbox.key", error = format!("{e:?}"))))?;
     Ok(String::from_utf8(plain)?)
 }
 
@@ -335,10 +337,10 @@ fn b85decode(input: &[u8]) -> Result<Vec<u8>> {
             let v = ALPHABET
                 .iter()
                 .position(|a| a == c)
-                .context("base85 invalide")?;
+                .context(t!("rekordbox.bad_base85"))?;
             acc = acc * 85 + v as u64;
         }
-        let word = u32::try_from(acc).context("base85 invalide")?;
+        let word = u32::try_from(acc).context(t!("rekordbox.bad_base85"))?;
         out.extend_from_slice(&word.to_be_bytes());
     }
     out.truncate(out.len() - pad);

@@ -34,22 +34,18 @@ pub(super) fn job_toast(app: WeakEntity<MusicApp>) -> Notification {
 
 fn job_progress(job: &Job, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
+    let title = job.title();
     let (heading, value) = match job.kind() {
         JobKind::Download | JobKind::Upgrade if job.total > 0 => (
-            format!(
-                "{} {}/{}",
-                job.title,
-                (job.done + 1).min(job.total),
-                job.total
-            ),
+            format!("{title} {}/{}", (job.done + 1).min(job.total), job.total),
             Some(job.download_percent()),
         ),
         _ if job.total > 0 => (
-            job.title.to_string(),
+            title.to_string(),
             Some(100. * job.done as f32 / job.total as f32),
         ),
         // nothing to count yet (installing tools, loading Laya...)
-        _ => (job.title.to_string(), None),
+        _ => (title.to_string(), None),
     };
     v_flex()
         .w_full()

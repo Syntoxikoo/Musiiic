@@ -205,9 +205,7 @@ fn lock() -> Result<Option<std::fs::File>, String> {
     };
     match file.try_lock() {
         Ok(()) => Ok(Some(file)),
-        Err(std::fs::TryLockError::WouldBlock) => {
-            Err("Une autre tâche est déjà en cours (dans MUSIIIC ou musiiic-cli)".into())
-        }
+        Err(std::fs::TryLockError::WouldBlock) => Err(t!("jobs.busy").into()),
         Err(std::fs::TryLockError::Error(_)) => Ok(None),
     }
 }

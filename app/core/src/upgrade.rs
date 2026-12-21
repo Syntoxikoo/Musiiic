@@ -81,8 +81,23 @@ pub fn upgrade_songs(
     if rekordbox && !replaced.files.is_empty() {
         match rekordbox::sync_replaced(rekordbox_dir.as_deref(), &replaced.files) {
             Ok(0) => {}
-            Ok(n) => summary += &format!(" — {n} morceau(x) Rekordbox mis à jour"),
-            Err(e) => summary += &format!(" — Rekordbox non mis à jour : {e:#}"),
+            Ok(1) => summary = t!("upgrade.rekordbox_synced_one", summary = summary).into(),
+            Ok(n) => {
+                summary = t!(
+                    "upgrade.rekordbox_synced_other",
+                    summary = summary,
+                    count = n
+                )
+                .into()
+            }
+            Err(e) => {
+                summary = t!(
+                    "upgrade.rekordbox_not_synced",
+                    summary = summary,
+                    error = format!("{e:#}")
+                )
+                .into()
+            }
         }
     }
     out.emit(Event::Done {
@@ -127,7 +142,7 @@ impl Job<'_> {
         self.out.emit(Event::Start { total });
         if files.is_empty() {
             return Ok(Outcome {
-                summary: "Rien à remplacer".into(),
+                summary: t!("upgrade.nothing").into(),
                 files: vec![],
             });
         }
@@ -186,7 +201,7 @@ impl Job<'_> {
                     }
                     Err(e) => {
                         failed += 1;
-                        format!("remplacement échoué : {e:#}")
+                        t!("upgrade.replace_failed", error = format!("{e:#}")).into()
                     }
                 },
                 Ok(Found::NoneBetter(why)) => {
@@ -205,12 +220,20 @@ impl Job<'_> {
             });
         }
 
-        let mut summary = format!(
-            "{} remplacé(s), {none_better} sans meilleure version, {failed} échec(s)",
-            replaced.len()
-        );
+        let mut summary = t!(
+            "upgrade.summary",
+            replaced = replaced.len(),
+            none_better = none_better,
+            failed = failed
+        )
+        .to_string();
         if handled < total {
-            summary = format!("Arrêté : {summary}, {} restant(s)", total - handled);
+            summary = t!(
+                "download.stopped",
+                summary = summary,
+                remaining = total - handled
+            )
+            .to_string();
         }
         Ok(Outcome {
             summary,
@@ -228,16 +251,16 @@ impl Job<'_> {
     ) -> anyhow::Result<Found> {
         let format = extension(path);
         if !FORMATS.contains(&format.as_str()) {
-            bail!("format {format} non géré");
+            bail!("{}", t!("upgrade.unsupported_format", format = format));
         }
         let song = path.to_path_buf();
         let (report, grade) =
             tokio::task::spawn_blocking(move || quality::grade_file(&song, false))
                 .await
                 .map_err(|e| anyhow!("{e}"))?
-                .context("analyse du morceau")?;
+                .context(t!("upgrade.analyzing_song"))?;
         if grade == Grade::A {
-            return Ok(Found::NoneBetter("déjà noté A".into()));
+            return Ok(Found::NoneBetter(t!("upgrade.already_a").into()));
         }
         let song = Song {
             format,
@@ -256,11 +279,15 @@ impl Job<'_> {
                 Err(why) => refused.push(format!("{why:#}")),
             }
         }
-        Ok(Found::NoneBetter(format!(
-            "{} résultat(s) essayé(s) : {}",
-            refused.len(),
-            refused.join(" ; ")
-        )))
+        let key = if refused.len() == 1 {
+            "upgrade.tried_one"
+        } else {
+            "upgrade.tried_other"
+        };
+        let reasons = refused.join(&t!("upgrade.reason_separator"));
+        Ok(Found::NoneBetter(
+            t!(key, count = refused.len(), reasons = reasons).into(),
+        ))
     }
 
     /// The copy of the song in this search result, if it is a better one;
@@ -276,15 +303,20 @@ impl Job<'_> {
         let length = song.length();
         let duration = entry.duration.unwrap_or(0.0);
         if duration > 0.0 && duration < length - MAX_MISSING_START_S - MAX_MISSING_END_S {
-            bail!("plus courte ({})", minutes(duration));
+            bail!("{}", t!("upgrade.shorter", length = minutes(duration)));
         }
         if duration > length + MAX_EXTRA_S {
-            bail!("plus longue ({})", minutes(duration));
+            bail!("{}", t!("upgrade.longer", length = minutes(duration)));
         }
         let video = downloader
             .fetch_video_infos(search::video_url(&entry.id))
             .await
-            .map_err(|e| anyhow!("vidéo indisponible ({})", search::short_error(&e)))?;
+            .map_err(|e| {
+                anyhow!(
+                    "{}",
+                    t!("upgrade.video_unavailable", error = search::short_error(&e))
+                )
+            })?;
         let original = self
             .scratch
             .join(format!("{}-{n}-{}.mka", song.index, video.id));
@@ -295,15 +327,21 @@ impl Job<'_> {
             &song.samples,
             &align::decode(ffmpeg, &original, align::NEEDED_S).await?,
         )
-        .ok_or_else(|| anyhow!("comparaison impossible"))?;
+        .ok_or_else(|| anyhow!("{}", t!("upgrade.compare_failed")))?;
         if !found.same_recording() {
             bail!(
-                "autre enregistrement ({:.0} % semblable)",
-                found.similarity * 100.0
+                "{}",
+                t!(
+                    "upgrade.other_recording",
+                    percent = format!("{:.0}", found.similarity * 100.0)
+                )
             );
         }
         if found.shift_s < -MAX_MISSING_START_S {
-            bail!("début manquant ({} s)", decimal(-found.shift_s));
+            bail!(
+                "{}",
+                t!("upgrade.start_missing", seconds = decimal(-found.shift_s))
+            );
         }
 
         let encoded = self
@@ -315,14 +353,20 @@ impl Job<'_> {
         let report = tokio::task::spawn_blocking(move || audio_analysis::analyze(&file))
             .await
             .map_err(|e| anyhow!("{e}"))?
-            .context("analyse de la copie")?
+            .context(t!("upgrade.analyzing_copy"))?
             .report();
         if report.duration_s < length - MAX_MISSING_END_S {
-            bail!("fin manquante ({})", minutes(report.duration_s));
+            bail!(
+                "{}",
+                t!("upgrade.end_missing", length = minutes(report.duration_s))
+            );
         }
         let grade = quality::grade(&report);
         if grade >= song.grade {
-            bail!("note {grade}, pas mieux que {}", song.grade);
+            bail!(
+                "{}",
+                t!("upgrade.not_better", grade = grade, old = song.grade)
+            );
         }
         Ok(Candidate {
             file: encoded,
@@ -357,20 +401,20 @@ impl Job<'_> {
             .await?;
             let check = align::decode(ffmpeg, encoded, align::NEEDED_S).await?;
             let Some(left) = align::compare(&song.samples, &check) else {
-                bail!("comparaison impossible après encodage");
+                bail!("{}", t!("upgrade.compare_after_encoding_failed"));
             };
             if left.shift_s.abs() <= MAX_OFFSET_S {
                 return Ok(());
             }
             shift += left.shift_s;
         }
-        bail!("alignement impossible")
+        bail!("{}", t!("upgrade.line_up_failed"))
     }
 
     /// Put `copy` in the song's place: the song's tags on it, the song in
     /// replaced/. On a failure the song is put back.
     fn replace(&self, song: &Path, copy: &Candidate) -> anyhow::Result<ReplacedFile> {
-        tags::copy_all(song, &copy.file).context("étiquettes")?;
+        tags::copy_all(song, &copy.file).context(t!("upgrade.tags"))?;
         tags::write(
             &copy.file,
             &[
@@ -379,7 +423,7 @@ impl Job<'_> {
             ],
         )?;
         let name = file_name(song);
-        let folder = song.parent().context("dossier du morceau")?;
+        let folder = song.parent().context(t!("upgrade.song_folder"))?;
         // next to the song first: from the scratch folder, it may be a copy
         // across disks, and it must not take the song's name half-written
         let incoming = folder.join(format!(".{name}.new"));
@@ -387,10 +431,10 @@ impl Job<'_> {
         let undo_incoming = Unfinished(&incoming);
         fs::create_dir_all(self.lib.replaced())?;
         let kept = library::unique_target(&self.lib.replaced(), &name);
-        library::move_file(song, &kept).context("déplacement dans replaced/")?;
+        library::move_file(song, &kept).context(t!("upgrade.moving_to_replaced"))?;
         if let Err(e) = fs::rename(&incoming, song) {
             let _ = library::move_file(&kept, song);
-            return Err(e).context("mise en place de la copie");
+            return Err(e).context(t!("upgrade.putting_in_place"));
         }
         std::mem::forget(undo_incoming);
         let format = extension(song);
@@ -460,9 +504,9 @@ fn minutes(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// 1.25 → "1,3"
+/// 1.25 → "1,3" in French, "1.3" in English
 fn decimal(x: f64) -> String {
-    format!("{x:.1}").replace('.', ",")
+    format!("{x:.1}").replace('.', &t!("upgrade.decimal_separator"))
 }
 
 #[cfg(test)]

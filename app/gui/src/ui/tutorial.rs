@@ -1,6 +1,6 @@
 //! The guided tour: it dims the window around one control at a time and
 //! says, in a bubble beside it, what the control is for. It opens at the
-//! first launch, and again from Paramètres.
+//! first launch, and again from Settings.
 //!
 //! Each step names its target. A page marks the control with `tour_target`,
 //! which reports where the control is drawn. The overlay, drawn by the app on
@@ -21,7 +21,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Context, Div, IntoElement, ParentElement as _,
-    Pixels, Styled as _, WeakEntity, Window, anchored, deferred, div, point, prelude::*, px,
+    Pixels, SharedString, Styled as _, WeakEntity, Window, anchored, deferred, div, point,
+    prelude::*, px,
 };
 
 use super::{MusicApp, Screen, settings_store};
@@ -53,9 +54,10 @@ enum Side {
 
 struct Step {
     target: Target,
-    /// The screen the target is on, opened by Suivant and Précédent
+    /// The screen the target is on, opened by Next and Back
     screen: Screen,
     side: Side,
+    /// Translation keys (gui/locales/app.yml), looked up when drawn
     title: &'static str,
     text: &'static str,
 }
@@ -65,71 +67,64 @@ const STEPS: &[Step] = &[
         target: Target::Library,
         screen: Screen::Home,
         side: Side::BelowEnd,
-        title: "Votre bibliothèque",
-        text: "Le dossier de votre musique, dont le chemin est affiché à gauche. \
-               Changez-le ici : l'app rouvre le dernier choisi.",
+        title: "tutorial.library_title",
+        text: "tutorial.library_text",
     },
     Step {
         target: Target::GoDownload,
         screen: Screen::Home,
         side: Side::Right,
-        title: "Télécharger",
-        text: "Ouvre l'écran de téléchargement. Cliquez dessus pour continuer.",
+        title: "tutorial.go_download_title",
+        text: "tutorial.go_download_text",
     },
     Step {
         target: Target::Paste,
         screen: Screen::Download,
         side: Side::Below,
-        title: "Ajouter des morceaux",
-        text: "Copiez des « Artiste - Titre » ou des liens, un par ligne, puis \
-               collez-les ici : ils rejoignent la liste « À télécharger ».",
+        title: "tutorial.paste_title",
+        text: "tutorial.paste_text",
     },
     Step {
         target: Target::Start,
         screen: Screen::Download,
         side: Side::Below,
-        title: "Lancer le téléchargement",
-        text: "Télécharge toute la liste. Un morceau refusé ou introuvable va dans \
-               « Échec du téléchargement », d'où vous pouvez le relancer.",
+        title: "tutorial.start_title",
+        text: "tutorial.start_text",
     },
     Step {
         target: Target::Dedup,
         screen: Screen::Home,
         side: Side::Right,
-        title: "Doublons",
-        text: "Cherche les morceaux en double. Vous choisissez ensuite les copies \
-               à mettre de côté dans duplicates/.",
+        title: "tutorial.dedup_title",
+        text: "tutorial.dedup_text",
     },
     Step {
         target: Target::Sort,
         screen: Screen::Home,
         side: Side::Right,
-        title: "Ranger selon Rekordbox",
-        text: "Lit vos playlists Rekordbox et montre ce qui changerait de dossier. \
-               Rien ne bouge avant que vous cliquiez « Appliquer ».",
+        title: "tutorial.sort_title",
+        text: "tutorial.sort_text",
     },
     Step {
         target: Target::Grade,
         screen: Screen::Home,
         side: Side::Right,
-        title: "Qualité audio",
-        text: "Note la qualité de chaque morceau. Un graphique apparaît ensuite \
-               sous la bibliothèque : cliquez sur une barre pour voir ses morceaux \
-               et remplacer les moins bons.",
+        title: "tutorial.grade_title",
+        text: "tutorial.grade_text",
     },
     Step {
         target: Target::Settings,
         screen: Screen::Home,
         side: Side::BelowEnd,
-        title: "Paramètres",
-        text: "Format, qualité, mots à éviter, thème… Cliquez dessus pour les ouvrir.",
+        title: "tutorial.settings_title",
+        text: "tutorial.settings_text",
     },
     Step {
         target: Target::Replay,
         screen: Screen::Settings,
         side: Side::BelowEnd,
-        title: "Revoir le tutoriel",
-        text: "Relancez ce tutoriel d'ici quand vous voulez.",
+        title: "tutorial.replay_title",
+        text: "tutorial.replay_text",
     },
 ];
 
@@ -228,7 +223,7 @@ impl MusicApp {
             return None;
         }
         let app = cx.entity().downgrade();
-        let job = self.job.as_ref().map(|job| job.title);
+        let job = self.job.as_ref().map(|job| job.title());
         if job.is_some() || !self.tour.drawn.get() {
             return Some(layer(paused_card(index, job, app, window, cx)));
         }
@@ -338,15 +333,16 @@ fn bubble_beside(
 /// The card shown while the step's control isn't on screen.
 fn paused_card(
     index: usize,
-    job: Option<&'static str>,
+    job: Option<SharedString>,
     app: WeakEntity<MusicApp>,
     window: &Window,
     cx: &App,
 ) -> impl IntoElement {
     let muted = cx.theme().muted_foreground;
+    let paused = job.is_some();
     let why = match job {
-        Some(title) => format!("Il reprend à la fin de « {title} »."),
-        None => "Son étape est sur un autre écran.".to_string(),
+        Some(title) => ts!("tutorial.resumes_after", job = title),
+        None => ts!("tutorial.other_screen"),
     };
     anchored()
         .anchor(Anchor::BottomLeft)
@@ -358,7 +354,7 @@ fn paused_card(
                     .child(
                         div()
                             .font_semibold()
-                            .child(format!("Tutoriel en pause · {}", STEPS[index].title)),
+                            .child(ts!("tutorial.paused", step = t!(STEPS[index].title))),
                     )
                     .child(div().text_sm().text_color(muted).child(why))
                     .child(
@@ -370,15 +366,15 @@ fn paused_card(
                                 Button::new("tour-skip")
                                     .ghost()
                                     .small()
-                                    .label("Passer")
+                                    .label(t!("tutorial.skip"))
                                     .on_click(act(&app, MusicApp::end_tour)),
                             )
-                            .when(job.is_none(), |row| {
+                            .when(!paused, |row| {
                                 row.child(
                                     Button::new("tour-resume")
                                         .primary()
                                         .small()
-                                        .label("Reprendre")
+                                        .label(t!("tutorial.resume"))
                                         .on_click(act(&app, move |app, cx| {
                                             app.show_step(index, cx)
                                         })),
@@ -411,16 +407,16 @@ fn step_content(index: usize, app: WeakEntity<MusicApp>, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let next = Button::new("tour-next").primary().small();
     let next = if last {
-        next.label("Terminer")
+        next.label(t!("tutorial.finish"))
             .on_click(act(&app, MusicApp::end_tour))
     } else {
-        next.label("Suivant")
+        next.label(t!("tutorial.next"))
             .on_click(act(&app, move |app, cx| app.show_step(index + 1, cx)))
     };
     v_flex()
         .gap_2()
-        .child(div().font_semibold().child(step.title))
-        .child(div().text_sm().text_color(muted).child(step.text))
+        .child(div().font_semibold().child(ts!(step.title)))
+        .child(div().text_sm().text_color(muted).child(ts!(step.text)))
         .child(
             h_flex()
                 .mt_2()
@@ -436,7 +432,7 @@ fn step_content(index: usize, app: WeakEntity<MusicApp>, cx: &App) -> Div {
                         Button::new("tour-skip")
                             .ghost()
                             .small()
-                            .label("Passer")
+                            .label(t!("tutorial.skip"))
                             .on_click(act(&app, MusicApp::end_tour)),
                     )
                 })
@@ -445,7 +441,7 @@ fn step_content(index: usize, app: WeakEntity<MusicApp>, cx: &App) -> Div {
                         Button::new("tour-back")
                             .outline()
                             .small()
-                            .label("Précédent")
+                            .label(t!("tutorial.back"))
                             .on_click(act(&app, move |app, cx| app.show_step(index - 1, cx))),
                     )
                 })
@@ -476,9 +472,19 @@ mod tests {
         }
     }
 
+    /// A step whose key is missing would show the key itself.
+    #[test]
+    fn each_step_is_translated() {
+        for step in STEPS {
+            for key in [step.title, step.text] {
+                assert!(!t!(key).ends_with(key), "{key}");
+            }
+        }
+    }
+
     #[test]
     fn opening_a_screen_finds_its_nearest_step() {
-        // Télécharger → the Download screen: on to its first step
+        // Download → the Download screen: on to its first step
         assert_eq!(nearest_step(1, Screen::Download), Some(2));
         // a Download step → Home: on to the next Home step
         assert_eq!(nearest_step(2, Screen::Home), Some(4));

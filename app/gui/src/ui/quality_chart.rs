@@ -17,7 +17,7 @@ use gpui_kit::{
 use music_core::audio_analysis::Report;
 use music_core::quality::Grade;
 
-use super::{MusicApp, card};
+use super::{MusicApp, card, decimal};
 
 /// What the chart counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -49,23 +49,34 @@ impl Metric {
         Metric::Bitrate,
     ];
 
-    fn label(self) -> &'static str {
+    /// The picker button's id: the same in every language.
+    fn id(self) -> &'static str {
         match self {
-            Metric::Grade => "Note",
-            Metric::Loudness => "LUFS",
-            Metric::TruePeak => "dBTP",
-            Metric::Cutoff => "Coupure",
-            Metric::Bitrate => "Débit",
+            Metric::Grade => "metric-grade",
+            Metric::Loudness => "metric-loudness",
+            Metric::TruePeak => "metric-true-peak",
+            Metric::Cutoff => "metric-cutoff",
+            Metric::Bitrate => "metric-bitrate",
         }
     }
 
-    fn tooltip(self) -> &'static str {
+    fn label(self) -> SharedString {
         match self {
-            Metric::Grade => "Note de qualité, de A à F",
-            Metric::Loudness => "Loudness intégrée (LUFS)",
-            Metric::TruePeak => "True peak (dBTP) : au-dessus de 0, ça écrête",
-            Metric::Cutoff => "Fréquence de coupure (kHz) : trahit le débit d'origine",
-            Metric::Bitrate => "Débit du fichier (kb/s)",
+            Metric::Grade => ts!("chart.grade"),
+            Metric::Loudness => "LUFS".into(),
+            Metric::TruePeak => "dBTP".into(),
+            Metric::Cutoff => ts!("chart.cutoff"),
+            Metric::Bitrate => ts!("chart.bitrate"),
+        }
+    }
+
+    fn tooltip(self) -> SharedString {
+        match self {
+            Metric::Grade => ts!("chart.grade_tooltip"),
+            Metric::Loudness => ts!("chart.loudness_tooltip"),
+            Metric::TruePeak => ts!("chart.true_peak_tooltip"),
+            Metric::Cutoff => ts!("chart.cutoff_tooltip"),
+            Metric::Bitrate => ts!("chart.bitrate_tooltip"),
         }
     }
 
@@ -196,26 +207,27 @@ impl Scale {
             format!("{band} {}", self.unit)
         } else {
             let excluded = if self.right_closed { e[i - 1] } else { e[i] };
-            format!(
-                "{} à {} {} ({} exclu)",
-                num(e[i - 1]),
-                num(e[i]),
-                self.unit,
-                num(excluded)
+            t!(
+                "chart.range",
+                low = num(e[i - 1]),
+                high = num(e[i]),
+                unit = self.unit,
+                excluded = num(excluded)
             )
+            .into_owned()
         };
         (band, title)
     }
 }
 
-/// A number the French way: comma decimal, true minus sign.
+/// A number with the UI language's decimal mark and a true minus sign.
 pub(super) fn num(x: f64) -> String {
     let s = if x.fract() == 0. {
         format!("{x:.0}")
     } else {
         format!("{x:.1}")
     };
-    s.replace('.', ",").replace('-', "−")
+    decimal(&s).replace('-', "−")
 }
 
 /// The bars' layout: set on the chart, and used again to find the clicked bar.
@@ -245,14 +257,14 @@ struct Bin {
 
 /// What a grade means, for its bar's tooltip: mostly the bitrate the song
 /// really had (an audible glitch or clipping costs one grade).
-fn meaning(grade: Grade) -> &'static str {
+fn meaning(grade: Grade) -> SharedString {
     match grade {
-        Grade::A => "sans perte ou ≥ 256 kb/s",
-        Grade::B => "≈ 192 kb/s",
-        Grade::C => "≈ 128 kb/s",
-        Grade::D => "≈ 96 kb/s",
-        Grade::E => "très compressé",
-        Grade::F => "cassé : silence ou audio manquant",
+        Grade::A => ts!("chart.grade_a"),
+        Grade::B => "≈ 192 kb/s".into(),
+        Grade::C => "≈ 128 kb/s".into(),
+        Grade::D => "≈ 96 kb/s".into(),
+        Grade::E => ts!("chart.grade_e"),
+        Grade::F => ts!("chart.grade_f"),
     }
 }
 
@@ -262,7 +274,7 @@ impl MusicApp {
         let bins = metric.bins(self.analyses.values());
         let summary = bins
             .iter()
-            .map(|b| format!("{} : {}", b.band, b.count))
+            .map(|b| t!("chart.summary_item", band = b.band, count = b.count))
             .collect::<Vec<_>>()
             .join(", ");
         let songs = self.stats.in_playlists + self.stats.unsorted;
@@ -270,7 +282,7 @@ impl MusicApp {
             .outline()
             .small()
             .children(Metric::ALL.map(|m| {
-                Button::new(m.label())
+                Button::new(m.id())
                     .label(m.label())
                     .tooltip(m.tooltip())
                     .selected(m == metric)
@@ -298,13 +310,12 @@ impl MusicApp {
                         v_flex()
                             .gap_0p5()
                             .text_color(theme.muted_foreground)
-                            .child(div().text_sm().child("QUALITÉ AUDIO"))
-                            .child(
-                                div().text_xs().child(format!(
-                                    "{} analysé(s) sur {songs}",
-                                    self.analyses.len()
-                                )),
-                            ),
+                            .child(div().text_sm().child(ts!("chart.title")))
+                            .child(div().text_xs().child(ts!(
+                                "chart.analyzed",
+                                analyzed = self.analyses.len(),
+                                total = songs
+                            ))),
                     )
                     .child(picker),
             )
@@ -350,13 +361,14 @@ impl MusicApp {
                                 0 => String::new(),
                                 n => n.to_string(),
                             })
-                            .name("Morceaux")
+                            .name(ts!("chart.songs"))
                             .tooltip_title(|b: &Bin| b.title.clone().into())
                             .tooltip_value(|_, n| format!("{n:.0}").into())
                             .appear_key(metric)
-                            .accessibility_label(format!(
-                                "Morceaux par {} : {summary}",
-                                metric.label()
+                            .accessibility_label(ts!(
+                                "chart.label",
+                                metric = metric.label(),
+                                summary = summary
                             )),
                     ),
             )
@@ -392,6 +404,8 @@ mod tests {
 
     #[test]
     fn bins_are_named_with_their_ends() {
+        // the locale is global: tests only ever set French
+        music_core::set_language("fr");
         let scale = Metric::TruePeak.scale().unwrap();
         assert_eq!(scale.names(0).0, "≤ −4");
         assert_eq!(scale.names(4).0, "−1…0");
@@ -439,6 +453,7 @@ mod tests {
 
     #[test]
     fn a_song_falls_in_the_bar_that_counts_it() {
+        music_core::set_language("fr");
         let report = Report {
             version: 1,
             codec: String::new(),
