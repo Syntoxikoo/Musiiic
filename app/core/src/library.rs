@@ -68,13 +68,20 @@ impl Library {
         let lib = Library::new(root, main_folder);
         let mut problems = Vec::new();
         if let Err(e) = fs::create_dir_all(lib.main()) {
-            problems.push(format!("Impossible de créer {} : {e}", lib.root.display()));
+            problems.push(
+                t!(
+                    "library.create_failed",
+                    path = lib.root.display(),
+                    error = e
+                )
+                .into(),
+            );
         }
         let config = AppConfig {
             library: lib.root.clone(),
         };
         if let Err(e) = config.save() {
-            problems.push(format!("Réglage non enregistré : {e}"));
+            problems.push(t!("library.config_not_saved", error = e).into());
         }
         (lib, problems)
     }

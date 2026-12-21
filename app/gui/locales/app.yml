@@ -1,0 +1,552 @@
+# The UI text, French and English side by side. Keys: <screen>.<what>.
+# `%{name}` is filled by `t!("key", name = value)`. French is the fallback:
+# a key without an `en` line shows its French text.
+_version: 2
+
+# ---- Home
+home.download:
+  fr: Télécharger de la musique
+  en: Download music
+home.dedup:
+  fr: Nettoyer les doublons
+  en: Clean up duplicates
+home.sort:
+  fr: Mettre à jour les dossiers
+  en: Update folders
+home.grade:
+  fr: Analyser la qualité audio
+  en: Analyze audio quality
+home.other_analyses:
+  fr: Autres analyses
+  en: Other analyses
+home.regrade_all:
+  fr: Tout réanalyser (plus lent)
+  en: Analyze everything again (slower)
+home.stop:
+  fr: Arrêter
+  en: Stop
+home.stopping:
+  fr: Arrêt…
+  en: Stopping…
+home.music:
+  fr: MUSIQUE
+  en: MUSIC
+home.in_playlist:
+  fr: Dans une playlist
+  en: In a playlist
+home.in_playlist_folder:
+  fr: Dans une playlist (%{folder}/)
+  en: In a playlist (%{folder}/)
+home.unsorted:
+  fr: Non triés
+  en: Unsorted
+home.unsorted_folder:
+  fr: Non triés (unsorted/)
+  en: Unsorted (unsorted/)
+home.to_download:
+  fr: À télécharger
+  en: To download
+home.failed:
+  fr: Échecs
+  en: Failed
+home.sorted:
+  fr: triés
+  en: sorted
+home.donut_label:
+  fr: "%{in_playlists} morceaux dans une playlist, %{unsorted} non triés"
+  en: "%{in_playlists} songs in a playlist, %{unsorted} unsorted"
+
+# ---- Settings
+settings.language:
+  fr: Langue
+  en: Language
+settings.language_description:
+  fr: La langue de l'interface.
+  en: The language of the interface.
+settings.download_page:
+  fr: Téléchargement
+  en: Downloads
+settings.accepted_results:
+  fr: Résultats acceptés
+  en: Accepted results
+settings.accepted_results_description:
+  fr: Une recherche dont le premier résultat est refusé va dans « Échecs ».
+  en: A search whose first result is rejected goes to “Failed”.
+settings.min_duration:
+  fr: Durée minimale (secondes)
+  en: Minimum length (seconds)
+settings.min_duration_description:
+  fr: Écarte les extraits et les intros.
+  en: Skips previews and intros.
+settings.max_duration:
+  fr: Durée maximale (secondes)
+  en: Maximum length (seconds)
+settings.max_duration_description:
+  fr: Écarte les mixes et les albums entiers.
+  en: Skips mixes and full albums.
+settings.unwanted_words:
+  fr: Mots à éviter
+  en: Words to avoid
+settings.unwanted_words_description:
+  fr: Séparés par des virgules. Un titre qui contient l'un de ces mots entiers est refusé.
+  en: Comma-separated. A title that contains one of these whole words is rejected.
+settings.file:
+  fr: Fichier
+  en: File
+settings.format:
+  fr: Format
+  en: Format
+settings.quality:
+  fr: Qualité
+  en: Quality
+settings.quality_description:
+  fr: Sans effet en flac et wav, qui ne perdent rien.
+  en: No effect with flac and wav, which are lossless.
+settings.connection:
+  fr: Connexion
+  en: Connection
+settings.speed:
+  fr: Vitesse
+  en: Speed
+settings.speed_description:
+  fr: "Prudente : 2 morceaux à la fois, pour une connexion lente (< 50 Mb/s). Équilibrée : 3. Rapide : 4, pour la fibre (> 500 Mb/s). Plus rapide, YouTube risque de demander de prouver que vous n'êtes pas un robot."
+  en: "Careful: 2 songs at a time, for a slow connection (< 50 Mb/s). Balanced: 3. Fast: 4, for fiber (> 500 Mb/s). Any faster and YouTube may ask you to prove you're not a robot."
+settings.speed_conservative:
+  fr: Prudente
+  en: Careful
+settings.speed_balanced:
+  fr: Équilibrée
+  en: Balanced
+settings.speed_aggressive:
+  fr: Rapide
+  en: Fast
+settings.account:
+  fr: Compte
+  en: Account
+settings.account_description:
+  fr: "Des cookies pour que yt-dlp soit connecté à YouTube comme vous : utile quand YouTube demande de prouver que vous n'êtes pas un robot, ou pour les vidéos réservées aux adultes ou aux membres."
+  en: "Cookies so that yt-dlp is signed in to YouTube as you: useful when YouTube asks you to prove you're not a robot, or for age-restricted or members-only videos."
+settings.browser_cookies:
+  fr: Cookies du navigateur
+  en: Browser cookies
+settings.browser_cookies_description:
+  fr: yt-dlp lit les cookies de ce navigateur. Ignoré quand un fichier de cookies est choisi.
+  en: yt-dlp reads the cookies of this browser. Ignored when a cookies file is chosen.
+settings.none:
+  fr: Aucun
+  en: None
+settings.cookies_file:
+  fr: Fichier de cookies
+  en: Cookies file
+settings.cookies_file_description:
+  fr: Un cookies.txt au format Netscape, exporté par une extension de navigateur. A priorité sur le navigateur choisi ci-dessus.
+  en: A cookies.txt in Netscape format, exported by a browser extension. Takes priority over the browser chosen above.
+settings.choose_file:
+  fr: Choisir…
+  en: Choose…
+settings.remove_file:
+  fr: Retirer
+  en: Remove
+settings.general_page:
+  fr: Général
+  en: General
+settings.classifier:
+  fr: Classificateur de doublons
+  en: Duplicate classifier
+settings.classifier_description:
+  fr: Laya, un modèle qui tourne sur cet ordinateur, départage les titres proches que les règles ne savent pas classer (radio edit, remix…).
+  en: Laya, a model that runs on this computer, settles close titles that the rules can't sort out (radio edit, remix…).
+settings.use_laya:
+  fr: Utiliser Laya
+  en: Use Laya
+settings.laya_off:
+  fr: "Désactivé : seuls les fichiers identiques et les titres identiques sont signalés. L'activer télécharge le modèle (≈ 840 Mo, une seule fois)."
+  en: "Off: only identical files and identical titles are reported. Turning it on downloads the model (≈ 840 MB, once)."
+settings.laya_on:
+  fr: "Activé : les titres proches sont aussi comparés par Laya."
+  en: "On: close titles are also compared by Laya."
+settings.laya_on_missing:
+  fr: "Activé, mais le modèle n'est pas encore là : il sera téléchargé à la prochaine recherche de doublons."
+  en: "On, but the model isn't here yet: it will be downloaded at the next duplicate search."
+settings.laya_model:
+  fr: Modèle Laya
+  en: Laya model
+settings.laya_installed:
+  fr: Installé sur cet ordinateur (≈ 840 Mo).
+  en: Installed on this computer (≈ 840 MB).
+settings.laya_not_downloaded:
+  fr: Pas encore téléchargé (≈ 840 Mo).
+  en: Not downloaded yet (≈ 840 MB).
+settings.laya_download:
+  fr: Télécharger
+  en: Download
+settings.laya_download_again:
+  fr: Retélécharger
+  en: Download again
+settings.appearance:
+  fr: Apparence
+  en: Appearance
+settings.theme:
+  fr: Thème
+  en: Theme
+settings.theme_description:
+  fr: Les thèmes intégrés de gpui-kit, clairs puis sombres.
+  en: gpui-kit's built-in themes, light ones first, then dark.
+settings.theme_system:
+  fr: Système (clair ou sombre)
+  en: System (light or dark)
+settings.font:
+  fr: Police
+  en: Font
+settings.font_system:
+  fr: Police du système
+  en: System font
+settings.font_size:
+  fr: Taille du texte
+  en: Text size
+settings.accent:
+  fr: Couleur principale
+  en: Main color
+settings.accent_description:
+  fr: Boutons principaux et éléments sélectionnés.
+  en: Main buttons and selected items.
+settings.accent_theme:
+  fr: Celle du thème
+  en: The theme's
+settings.accent_blue:
+  fr: Bleu
+  en: Blue
+settings.accent_violet:
+  fr: Violet
+  en: Violet
+settings.accent_green:
+  fr: Vert
+  en: Green
+settings.accent_orange:
+  fr: Orange
+  en: Orange
+settings.accent_pink:
+  fr: Rose
+  en: Pink
+settings.accent_red:
+  fr: Rouge
+  en: Red
+settings.library:
+  fr: Bibliothèque
+  en: Library
+settings.main_folder:
+  fr: Dossier principal
+  en: Main folder
+settings.main_folder_description:
+  fr: Le dossier de la bibliothèque pour les morceaux dans une playlist Rekordbox et les nouveaux téléchargements. Les autres morceaux vont dans unsorted/.
+  en: The library folder for the songs in a Rekordbox playlist and the new downloads. The other songs go to unsorted/.
+settings.command_line:
+  fr: Ligne de commande
+  en: Command line
+settings.command:
+  fr: Commande musiiic-cli
+  en: musiiic-cli command
+settings.command_missing:
+  fr: "Pour utiliser MUSIIIC depuis le terminal, Raycast ou un agent : un lien dans ~/.local/bin, sans mot de passe."
+  en: "To use MUSIIIC from the terminal, Raycast or an agent: a link in ~/.local/bin, no password needed."
+settings.command_installed:
+  fr: Installée dans ~/.local/bin. Tapez musiiic-cli --help dans un terminal.
+  en: Installed in ~/.local/bin. Type musiiic-cli --help in a terminal.
+settings.command_not_installed_app:
+  fr: Déplacez d'abord MUSIIIC dans le dossier Applications, puis relancez-le.
+  en: Move MUSIIIC to the Applications folder first, then open it again.
+settings.command_taken:
+  fr: "~/.local/bin/musiiic-cli existe déjà et n'est pas un lien vers MUSIIIC : supprimez-le pour installer celui-ci."
+  en: "~/.local/bin/musiiic-cli already exists and isn't a link to MUSIIIC: delete it to install this one."
+settings.command_check:
+  fr: Vérifier
+  en: Check
+settings.command_install:
+  fr: Installer
+  en: Install
+settings.command_not_on_path:
+  fr: "~/.local/bin n'est pas dans le PATH du terminal. Ajoutez cette ligne à ~/.zshrc, puis ouvrez un nouveau terminal :\nexport PATH=\"$HOME/.local/bin:$PATH\""
+  en: "~/.local/bin isn't on the terminal's PATH. Add this line to ~/.zshrc, then open a new terminal:\nexport PATH=\"$HOME/.local/bin:$PATH\""
+settings.command_ready:
+  fr: Tapez musiiic-cli --help dans un nouveau terminal.
+  en: Type musiiic-cli --help in a new terminal.
+settings.command_done:
+  fr: Commande musiiic-cli installée
+  en: musiiic-cli command installed
+settings.not_saved:
+  fr: "paramètres non enregistrés : %{error}"
+  en: "settings not saved: %{error}"
+settings.theme_skipped:
+  fr: "thème ignoré : %{error}"
+  en: "theme skipped: %{error}"
+
+# ---- Shared (ui.rs)
+common.back:
+  fr: ← Retour
+  en: ← Back
+common.close:
+  fr: Fermer
+  en: Close
+common.cancel:
+  fr: Annuler
+  en: Cancel
+common.choose:
+  fr: Choisir
+  en: Choose
+common.library:
+  fr: "Bibliothèque : %{path}"
+  en: "Library: %{path}"
+common.settings:
+  fr: Paramètres
+  en: Settings
+common.change_folder:
+  fr: Changer de dossier…
+  en: Change folder…
+common.error:
+  fr: Erreur
+  en: Error
+common.error_detail:
+  fr: "Erreur : %{error}"
+  en: "Error: %{error}"
+common.gigabytes:
+  fr: "%{value} Go"
+  en: "%{value} GB"
+common.megabytes:
+  fr: "%{value} Mo"
+  en: "%{value} MB"
+# the decimal mark of the numbers shown
+common.decimal_separator:
+  fr: ","
+  en: "."
+
+# ---- Jobs and their toasts (ui.rs, job_toast.rs)
+job.download:
+  fr: Téléchargement
+  en: Downloading
+job.find_duplicates:
+  fr: Recherche des doublons
+  en: Finding duplicates
+job.clean_duplicates:
+  fr: Rangement des doublons
+  en: Moving duplicates
+job.sort_preview:
+  fr: Analyse des playlists Rekordbox
+  en: Analyzing Rekordbox playlists
+job.sort_apply:
+  fr: Mise à jour des dossiers
+  en: Updating folders
+job.classifier:
+  fr: Classificateur Laya
+  en: Laya classifier
+job.grade:
+  fr: Analyse de la qualité audio
+  en: Analyzing audio quality
+job.upgrade:
+  fr: Recherche de meilleures versions
+  en: Finding better versions
+job.done:
+  fr: Terminé
+  en: Done
+job.sort_apply_button:
+  fr: Appliquer
+  en: Apply
+job.sort_close_rekordbox:
+  fr: Fermez Rekordbox avant d'appliquer.
+  en: Close Rekordbox before applying.
+job.failure:
+  fr: "✗ %{query} : %{reason}"
+  en: "✗ %{query}: %{reason}"
+job.more_failures:
+  fr: … et %{count} autre(s)
+  en: … and %{count} more
+job.clipboard_empty:
+  fr: Le presse-papier ne contient pas de texte
+  en: The clipboard contains no text
+job.already_listed:
+  fr: Ces morceaux sont déjà dans la liste
+  en: These songs are already in the list
+job.songs_added_one:
+  fr: "%{count} morceau(x) ajouté(s)"
+  en: "%{count} song added"
+job.songs_added:
+  fr: "%{count} morceau(x) ajouté(s)"
+  en: "%{count} songs added"
+
+# ---- Download
+download.downloading:
+  fr: Téléchargement %{current}/%{total}…
+  en: Downloading %{current}/%{total}…
+download.start:
+  fr: Procéder au téléchargement
+  en: Start downloading
+download.clear:
+  fr: Vider
+  en: Clear
+download.retry_all:
+  fr: Tout remettre à télécharger
+  en: Retry all
+download.paste:
+  fr: Coller du presse-papier
+  en: Paste from clipboard
+download.to_download:
+  fr: À télécharger (%{count})
+  en: To download (%{count})
+download.failed:
+  fr: Échec du téléchargement (%{count})
+  en: Failed downloads (%{count})
+
+# ---- Duplicate review
+dedup.title_one:
+  fr: "%{count} doublon(s) trouvé(s)"
+  en: "%{count} duplicate found"
+dedup.title:
+  fr: "%{count} doublon(s) trouvé(s)"
+  en: "%{count} duplicates found"
+dedup.keep_other:
+  fr: Garder l'autre fichier
+  en: Keep the other file
+dedup.kept_column:
+  fr: TITRE 1 · GARDÉ
+  en: TITLE 1 · KEPT
+dedup.moved_column:
+  fr: TITRE 2 · DÉPLACÉ
+  en: TITLE 2 · MOVED
+dedup.info_column:
+  fr: INFOS
+  en: INFO
+dedup.help:
+  fr: "Les fichiers cochés de la colonne « Titre 2 » vont dans duplicates/ (rien n'est supprimé). ⇄ change le fichier gardé."
+  en: "The ticked files of the “Title 2” column go to duplicates/ (nothing is deleted). ⇄ swaps the file kept."
+dedup.clean_all:
+  fr: Tout nettoyer
+  en: Clean up all
+dedup.clean_selected:
+  fr: Nettoyer la sélection (%{count})
+  en: Clean up selection (%{count})
+dedup.same_audio:
+  fr: Son identique
+  en: Identical audio
+dedup.same_title:
+  fr: Même titre
+  en: Same title
+dedup.laya:
+  fr: Laya %{percent} %
+  en: Laya %{percent}%
+dedup.exact_copy:
+  fr: Copie exacte
+  en: Exact copy
+dedup.to_check:
+  fr: À vérifier · Δ %{gap} s
+  en: Needs a look · Δ %{gap} s
+
+# ---- Quality chart
+chart.grade:
+  fr: Note
+  en: Grade
+chart.cutoff:
+  fr: Coupure
+  en: Cutoff
+chart.bitrate:
+  fr: Débit
+  en: Bitrate
+chart.grade_tooltip:
+  fr: Note de qualité, de A à F
+  en: Quality grade, from A to F
+chart.loudness_tooltip:
+  fr: Loudness intégrée (LUFS)
+  en: Integrated loudness (LUFS)
+chart.true_peak_tooltip:
+  fr: "True peak (dBTP) : au-dessus de 0, ça écrête"
+  en: "True peak (dBTP): above 0, it clips"
+chart.cutoff_tooltip:
+  fr: "Fréquence de coupure (kHz) : trahit le débit d'origine"
+  en: "Cutoff frequency (kHz): gives away the original bitrate"
+chart.bitrate_tooltip:
+  fr: Débit du fichier (kb/s)
+  en: File bitrate (kb/s)
+chart.range:
+  fr: "%{low} à %{high} %{unit} (%{excluded} exclu)"
+  en: "%{low} to %{high} %{unit} (%{excluded} excluded)"
+chart.grade_a:
+  fr: sans perte ou ≥ 256 kb/s
+  en: lossless or ≥ 256 kb/s
+chart.grade_e:
+  fr: très compressé
+  en: heavily compressed
+chart.grade_f:
+  fr: "cassé : silence ou audio manquant"
+  en: "broken: silence or missing audio"
+chart.title:
+  fr: QUALITÉ AUDIO
+  en: AUDIO QUALITY
+chart.analyzed:
+  fr: "%{analyzed} analysé(s) sur %{total}"
+  en: "%{analyzed} of %{total} analyzed"
+chart.songs:
+  fr: Morceaux
+  en: Songs
+chart.summary_item:
+  fr: "%{band} : %{count}"
+  en: "%{band}: %{count}"
+chart.label:
+  fr: "Morceaux par %{metric} : %{summary}"
+  en: "Songs by %{metric}: %{summary}"
+
+# ---- Songs of a chart bar
+bin.title_one:
+  fr: "%{count} morceau(x) · %{bin}"
+  en: "%{count} song · %{bin}"
+bin.title:
+  fr: "%{count} morceau(x) · %{bin}"
+  en: "%{count} songs · %{bin}"
+bin.select_all:
+  fr: TOUT SÉLECTIONNER
+  en: SELECT ALL
+bin.search:
+  fr: Chercher une meilleure version (%{count})
+  en: Find a better version (%{count})
+bin.busy:
+  fr: Une tâche est déjà en cours
+  en: A task is already running
+bin.help:
+  fr: "Cochez des morceaux pour chercher sur YouTube une meilleure version du même enregistrement : elle prend leur place, l'ancien fichier va dans replaced/. Survolez un morceau pour voir toute son analyse."
+  en: "Tick songs to search YouTube for a better copy of the same recording: it takes their place, and the old file goes to replaced/. Hover over a song to see its whole analysis."
+bin.close_rekordbox:
+  fr: "Fermez Rekordbox avant : ses morceaux gardent repères et playlists."
+  en: "Close Rekordbox first: its songs keep their cues and playlists."
+bin.mono:
+  fr: mono
+  en: mono
+bin.stereo:
+  fr: stéréo
+  en: stereo
+bin.channels:
+  fr: "%{count} canaux"
+  en: "%{count} channels"
+bin.no_cutoff:
+  fr: aucune
+  en: none
+bin.grade:
+  fr: Note
+  en: Grade
+bin.format:
+  fr: Format
+  en: Format
+bin.duration:
+  fr: Durée
+  en: Length
+bin.size:
+  fr: Taille
+  en: Size
+bin.bitrate:
+  fr: Débit
+  en: Bitrate
+bin.cutoff:
+  fr: Coupure
+  en: Cutoff
+bin.missing_audio:
+  fr: Audio manquant
+  en: Missing audio
+bin.bad_packets:
+  fr: Paquets corrompus
+  en: Corrupt packets

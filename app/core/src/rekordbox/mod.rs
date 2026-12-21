@@ -33,24 +33,27 @@ pub struct SortOutcome {
     pub can_apply: bool,
 }
 
-const RUNNING: &str = "Rekordbox est ouvert : fermez-le puis relancez.";
-
 /// `mp3/` for `/music/mp3`.
 fn folder_label(dir: &Path) -> String {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     format!("{name}/")
 }
 
-/// `info` receives the French progress lines.
+/// `info` receives the progress lines, in the current language.
 pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Result<SortOutcome> {
     let main_dir = resolve(&opts.main);
     let unsorted_dir = resolve(&opts.unsorted);
     if opts.apply && db::rekordbox_running() {
-        bail!(RUNNING);
+        bail!("{}", t!("rekordbox.running"));
     }
 
-    let (mut db, db_path) = open_rekordbox(opts.rekordbox_dir.as_deref(), opts.apply)
-        .map_err(|e| anyhow!("Base Rekordbox introuvable ou illisible ({e:#})"))?;
+    let (mut db, db_path) =
+        open_rekordbox(opts.rekordbox_dir.as_deref(), opts.apply).map_err(|e| {
+            anyhow!(
+                "{}",
+                t!("rekordbox.db_unreadable", error = format!("{e:#}"))
+            )
+        })?;
     let contents = db.contents()?;
     let playlists = db.playlist_ids()?;
     let playlist_ids: Vec<&str> = playlists.iter().map(String::as_str).collect();
@@ -62,36 +65,43 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
         .iter()
         .filter(|(_, to)| *to == unsorted_dir)
         .count();
-    // One "label : value" fact per line: the app shows them as a table.
-    info(format!("Morceaux dans Rekordbox : {}", contents.len()));
-    info(format!("Playlists : {}", playlist_ids.len()));
-    info(format!(
-        "Morceaux dans une playlist : {}",
-        in_playlist.len()
-    ));
-    info(format!(
-        "Chemins Rekordbox à corriger : {}",
-        plan.relink.len()
-    ));
+    // One "label : value" fact per line ("label: value" in English): the app
+    // shows them as a table.
+    info(t!("rekordbox.tracks", count = contents.len()).into());
+    info(t!("rekordbox.playlists", count = playlist_ids.len()).into());
+    info(t!("rekordbox.in_playlist", count = in_playlist.len()).into());
+    info(t!("rekordbox.to_relink", count = plan.relink.len()).into());
     let (main, unsorted) = (folder_label(&main_dir), folder_label(&unsorted_dir));
-    info(format!(
-        "{main} → {unsorted} (dans aucune playlist) : {to_unsorted}"
-    ));
-    info(format!(
-        "{unsorted} → {main} (ajoutés à une playlist) : {}",
-        plan.moves.len() - to_unsorted
-    ));
+    info(
+        t!(
+            "rekordbox.to_unsorted",
+            main = main,
+            unsorted = unsorted,
+            count = to_unsorted
+        )
+        .into(),
+    );
+    info(
+        t!(
+            "rekordbox.to_main",
+            main = main,
+            unsorted = unsorted,
+            count = plan.moves.len() - to_unsorted
+        )
+        .into(),
+    );
     if !plan.lost.is_empty() {
-        info(format!(
-            "Morceaux de playlist sans fichier dans la bibliothèque (ignorés) : {}",
-            plan.lost.len()
-        ));
+        info(t!("rekordbox.lost", count = plan.lost.len()).into());
     }
 
     if !opts.apply {
         let changes = plan.moves.len() + plan.relink.len();
         return Ok(SortOutcome {
-            summary: format!("{changes} changement(s) à appliquer"),
+            summary: match changes {
+                1 => t!("rekordbox.changes_one"),
+                n => t!("rekordbox.changes_other", count = n),
+            }
+            .into(),
             can_apply: changes > 0,
         });
     }
@@ -99,7 +109,7 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
     // Rekordbox keeps its own backups too, but take one we control
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
     let backup = db_path.with_file_name(format!("master.before-sort-{stamp}.db"));
-    copy_with_mtime(&db_path, &backup).context("sauvegarde de master.db")?;
+    copy_with_mtime(&db_path, &backup).context(t!("rekordbox.backup"))?;
 
     let share_dir = db_path.parent().unwrap_or(Path::new("")).join("share");
     let mut done = Done::default();
@@ -117,11 +127,15 @@ pub fn sort_by_playlist(opts: &SortOptions, info: &mut dyn FnMut(String)) -> Res
     }
     result?;
     Ok(SortOutcome {
-        summary: format!(
-            "{} morceau(x) déplacé(s). Sauvegarde Rekordbox : {}",
-            plan.moves.len(),
-            file_name(&backup)
-        ),
+        summary: match plan.moves.len() {
+            1 => t!("rekordbox.moved_one", backup = file_name(&backup)),
+            n => t!(
+                "rekordbox.moved_other",
+                count = n,
+                backup = file_name(&backup)
+            ),
+        }
+        .into(),
         can_apply: false,
     })
 }
@@ -152,7 +166,7 @@ pub fn ready_to_replace(rekordbox_dir: Option<&Path>) -> Result<bool> {
         return Ok(false);
     }
     if db::rekordbox_running() {
-        bail!(RUNNING);
+        bail!("{}", t!("rekordbox.running"));
     }
     Ok(true)
 }
@@ -163,10 +177,14 @@ pub fn ready_to_replace(rekordbox_dir: Option<&Path>) -> Result<bool> {
 /// master.db is kept first. Returns how many tracks were updated.
 pub fn sync_replaced(rekordbox_dir: Option<&Path>, files: &[ReplacedFile]) -> Result<usize> {
     if db::rekordbox_running() {
-        bail!(RUNNING);
+        bail!("{}", t!("rekordbox.running"));
     }
-    let (mut db, db_path) = open_rekordbox(rekordbox_dir, true)
-        .map_err(|e| anyhow!("Base Rekordbox introuvable ou illisible ({e:#})"))?;
+    let (mut db, db_path) = open_rekordbox(rekordbox_dir, true).map_err(|e| {
+        anyhow!(
+            "{}",
+            t!("rekordbox.db_unreadable", error = format!("{e:#}"))
+        )
+    })?;
     let by_path: HashMap<String, &ReplacedFile> = files
         .iter()
         .map(|f| (path_key(&resolve(&f.path)), f))
@@ -192,7 +210,7 @@ pub fn sync_replaced(rekordbox_dir: Option<&Path>, files: &[ReplacedFile]) -> Re
     }
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M%S");
     let backup = db_path.with_file_name(format!("master.before-upgrade-{stamp}.db"));
-    copy_with_mtime(&db_path, &backup).context("sauvegarde de master.db")?;
+    copy_with_mtime(&db_path, &backup).context(t!("rekordbox.backup"))?;
     db.update_files(&updates)?;
     Ok(updates.len())
 }
@@ -321,12 +339,12 @@ fn apply(
         if let Err(e) = fs::create_dir(dir)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
-            return Err(e).with_context(|| format!("création de {}", dir.display()));
+            return Err(e).with_context(|| t!("rekordbox.create_dir", path = dir.display()));
         }
     }
     for (f, folder) in &plan.moves {
         let target = unique_target(folder, &file_name(f));
-        move_file(f, &target).with_context(|| format!("déplacement de {}", f.display()))?;
+        move_file(f, &target).with_context(|| t!("rekordbox.move", path = f.display()))?;
         done.moved.push((f.clone(), target.clone()));
         for &c in plan.entries_of.get(&path_key(f)).into_iter().flatten() {
             match slot.get(&c) {
@@ -339,7 +357,7 @@ fn apply(
         }
     }
     if db::rekordbox_running() {
-        bail!(RUNNING);
+        bail!("{}", t!("rekordbox.running"));
     }
 
     let mut updates = Vec::with_capacity(new_path.len());
@@ -383,7 +401,7 @@ fn apply(
 
     db.update_paths(&updates, || {
         for (file, original, new) in anlz_writes {
-            fs::write(&file, new).with_context(|| format!("écriture de {}", file.display()))?;
+            fs::write(&file, new).with_context(|| t!("rekordbox.write", path = file.display()))?;
             done.anlz_written.push((file, original));
         }
         Ok(())
@@ -429,6 +447,7 @@ mod tests {
             apply: false,
             rekordbox_dir: Some(dir.path().to_path_buf()),
         };
+        crate::set_language("fr");
         let err = sort_by_playlist(&opts, &mut |_| {})
             .err()
             .unwrap()
@@ -546,6 +565,7 @@ mod tests {
             apply: false,
             rekordbox_dir: Some(dir.path().to_path_buf()),
         };
+        crate::set_language("fr");
         let err = sort_by_playlist(&opts, &mut |_| {})
             .err()
             .unwrap()

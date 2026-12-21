@@ -22,6 +22,8 @@ tokio = { version = "1.54.2", features = ["macros", "process", "rt", "time"] }
 unicode-normalization = "0.1.26"
 yt-dlp = "2.11.1"
 symphonia = { version = "0.6.1", features = ["all"] }
+# the job messages in French and English (core/locales/app.yml)
+rust-i18n = "4"
 
 # Not used directly: yt-dlp depends on it, and "static" builds liblzma into the
 # binary so nobody has to install it

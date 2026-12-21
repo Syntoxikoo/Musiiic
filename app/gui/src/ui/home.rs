@@ -35,12 +35,12 @@ impl MusicApp {
                     .child(
                         Button::new("go-download")
                             .primary()
-                            .label("Télécharger de la musique")
+                            .label(t!("home.download"))
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Download, cx))),
                     )
                     .child(
                         Button::new("dedup")
-                            .label("Nettoyer les doublons")
+                            .label(t!("home.dedup"))
                             .loading(running(JobKind::Dedup))
                             .disabled(busy)
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -49,7 +49,7 @@ impl MusicApp {
                     )
                     .child(
                         Button::new("sort")
-                            .label("Mettre à jour les dossiers")
+                            .label(t!("home.sort"))
                             .loading(running(JobKind::Sort))
                             .disabled(busy)
                             .on_click(cx.listener(|app, _, window, cx| {
@@ -83,32 +83,32 @@ impl MusicApp {
                 div()
                     .text_sm()
                     .text_color(theme.muted_foreground)
-                    .child("MUSIQUE"),
+                    .child(ts!("home.music")),
             )
             .child(div().text_xl().child(format_size(stats.bytes)));
         let lines = v_flex()
             .w_full()
             .gap_2()
             .child(series_line(
-                format!("Dans une playlist ({}/)", self.library.main_folder),
+                t!("home.in_playlist_folder", folder = self.library.main_folder),
                 stats.in_playlists,
                 sorted_color,
                 theme.muted_foreground,
             ))
             .child(series_line(
-                "Non triés (unsorted/)",
+                t!("home.unsorted_folder"),
                 stats.unsorted,
                 unsorted_color,
                 theme.muted_foreground,
             ))
             .child(div().h(px(1.)).my_1().bg(theme.border))
             .child(stat_line(
-                "À télécharger",
+                t!("home.to_download"),
                 self.to_download.len(),
                 theme.muted_foreground,
             ))
             .child(stat_line(
-                "Échecs",
+                t!("home.failed"),
                 self.failed.len(),
                 theme.muted_foreground,
             ));
@@ -141,15 +141,15 @@ impl MusicApp {
                 .button(
                     Button::new("grade-new")
                         .flex_1()
-                        .label("Analyser la qualité audio")
+                        .label(t!("home.grade"))
                         .on_click(cx.listener(|app, _, window, cx| {
                             app.start(jobs::Task::GradeLibrary { force: false }, window, cx)
                         })),
                 )
-                .menu_accessibility_label("Autres analyses")
+                .menu_accessibility_label(t!("home.other_analyses"))
                 .dropdown_menu(move |menu, _, _| {
                     let app = app.clone();
-                    menu.item(PopupMenuItem::new("Tout réanalyser (plus lent)").on_click(
+                    menu.item(PopupMenuItem::new(t!("home.regrade_all")).on_click(
                         move |_, window, cx| {
                             let _ = app.update(cx, |app, cx| {
                                 app.start(jobs::Task::GradeLibrary { force: true }, window, cx)
@@ -166,16 +166,16 @@ impl MusicApp {
             .child(
                 Button::new("grade-running")
                     .flex_1()
-                    .label("Analyser la qualité audio")
+                    .label(t!("home.grade"))
                     .loading(true),
             )
             .child(
                 Button::new("grade-stop")
                     .danger()
                     .label(if job.stopping {
-                        "Arrêt…"
+                        t!("home.stopping")
                     } else {
-                        "Arrêter"
+                        t!("home.stop")
                     })
                     .disabled(job.stopping)
                     .on_click(cx.listener(|app, _, _, cx| app.stop(cx))),
@@ -194,7 +194,7 @@ fn donut_colors(cx: &App) -> (Hsla, Hsla) {
 
 /// One slice of the library donut.
 struct Slice {
-    name: &'static str,
+    name: SharedString,
     count: usize,
     color: Hsla,
 }
@@ -215,12 +215,12 @@ fn library_donut(stats: &Stats, diameter: f32, cx: &App) -> Div {
     let (sorted_color, unsorted_color) = donut_colors(cx);
     let slices = [
         Slice {
-            name: "Dans une playlist",
+            name: ts!("home.in_playlist"),
             count: stats.in_playlists,
             color: sorted_color,
         },
         Slice {
-            name: "Non triés",
+            name: ts!("home.unsorted"),
             count: stats.unsorted,
             color: unsorted_color,
         },
@@ -249,7 +249,7 @@ fn library_donut(stats: &Stats, diameter: f32, cx: &App) -> Div {
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("triés"),
+                        .child(ts!("home.sorted")),
                 ),
         )
         .when(total > 0, |this| {
@@ -260,13 +260,14 @@ fn library_donut(stats: &Stats, diameter: f32, cx: &App) -> Div {
                     .outer_radius(diameter / 2. - 10.)
                     .inner_radius_ratio(0.68)
                     .pad_angle(0.02)
-                    .tooltip_name(|s: &Slice| s.name.into())
+                    .tooltip_name(|s: &Slice| s.name.clone())
                     .tooltip_value(|s: &Slice, _, share| {
                         format!("{} ({:.0}\u{202f}%)", s.count, share).into()
                     })
-                    .accessibility_label(format!(
-                        "{} morceaux dans une playlist, {} non triés",
-                        stats.in_playlists, stats.unsorted
+                    .accessibility_label(t!(
+                        "home.donut_label",
+                        in_playlists = stats.in_playlists,
+                        unsorted = stats.unsorted
                     )),
             )
         })
@@ -282,11 +283,11 @@ fn series_line(label: impl Into<SharedString>, value: usize, color: Hsla, muted:
         .child(value.to_string())
 }
 
-fn stat_line(label: &'static str, value: usize, muted: Hsla) -> Div {
+fn stat_line(label: impl Into<SharedString>, value: usize, muted: Hsla) -> Div {
     h_flex()
         .w_full()
         .gap_4()
         .justify_between()
-        .child(div().text_color(muted).child(label))
+        .child(div().text_color(muted).child(label.into()))
         .child(value.to_string())
 }

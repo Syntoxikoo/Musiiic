@@ -48,6 +48,8 @@ pub struct Settings {
     pub font_size: u32,
     /// A key of the UI's accent list; anything else is the theme's own colour.
     pub accent: String,
+    /// The UI's language: one of `LANGUAGES`.
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -67,6 +69,7 @@ impl Default for Settings {
             font_family: String::new(),
             font_size: 16,
             accent: DEFAULT_ACCENT.into(),
+            language: DEFAULT_LANGUAGE.into(),
         }
     }
 }
@@ -83,6 +86,10 @@ pub const BROWSERS: &[&str] = &[
 ];
 
 pub const DEFAULT_ACCENT: &str = "default";
+
+/// The UI's languages: (locale key, name in its own language).
+pub const LANGUAGES: &[(&str, &str)] = &[("fr", "Français"), ("en", "English")];
+pub const DEFAULT_LANGUAGE: &str = "fr";
 
 impl Settings {
     fn path() -> PathBuf {
@@ -118,6 +125,7 @@ mod tests {
         assert_eq!((s.font_size, s.accent.as_str()), (16, DEFAULT_ACCENT));
         assert_eq!(s.main_folder, library::DEFAULT_MAIN_FOLDER);
         assert_eq!(s.speed, DEFAULT_SPEED);
+        assert_eq!(s.language, DEFAULT_LANGUAGE);
         assert!(s.theme.is_empty() && s.cookies_browser.is_empty() && s.cookies_file.is_empty());
     }
 }

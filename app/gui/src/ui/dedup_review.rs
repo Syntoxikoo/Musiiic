@@ -15,7 +15,7 @@ use gpui_kit::{
 use music_core::dedup::{DuplicateKind, DuplicatePair, SongFile};
 use music_core::jobs;
 
-use super::{MusicApp, format_size, minutes};
+use super::{MusicApp, decimal, format_size, minutes};
 
 impl MusicApp {
     pub(super) fn review_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -27,15 +27,16 @@ impl MusicApp {
                 pair,
             })
             .collect();
-        let title = format!("{} doublon(s) trouvé(s)", rows.len());
+        let count = rows.len();
         let app = cx.entity().downgrade();
         let root = self.library.root.clone();
         let review = cx.new(|_| DedupReview { app, root, rows });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(title.clone())
-                .w(px(900.))
-                .child(review.clone())
+            let title = match count {
+                1 => ts!("dedup.title_one", count = 1),
+                n => ts!("dedup.title", count = n),
+            };
+            dialog.title(title).w(px(900.)).child(review.clone())
         });
     }
 }
@@ -94,7 +95,7 @@ impl DedupReview {
                     .ghost()
                     .small()
                     .label("⇄")
-                    .tooltip("Garder l'autre fichier")
+                    .tooltip(ts!("dedup.keep_other"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let pair = &mut this.rows[ix].pair;
                         std::mem::swap(&mut pair.keep, &mut pair.remove);
@@ -131,11 +132,11 @@ impl Render for DedupReview {
                         cx.notify();
                     })),
             )
-            .child(div().flex_1().child("TITRE 1 · GARDÉ"))
+            .child(div().flex_1().child(ts!("dedup.kept_column")))
             // the width of the swap button
             .child(div().w(px(28.)))
-            .child(div().flex_1().child("TITRE 2 · DÉPLACÉ"))
-            .child(div().w(px(160.)).child("INFOS"));
+            .child(div().flex_1().child(ts!("dedup.moved_column")))
+            .child(div().w(px(160.)).child(ts!("dedup.info_column")));
         let rows: Vec<_> = self
             .rows
             .iter()
@@ -145,10 +146,7 @@ impl Render for DedupReview {
 
         v_flex()
             .gap_3()
-            .child(div().text_sm().text_color(muted).child(
-                "Les fichiers cochés de la colonne « Titre 2 » vont dans duplicates/ \
-                 (rien n'est supprimé). ⇄ change le fichier gardé.",
-            ))
+            .child(div().text_sm().text_color(muted).child(ts!("dedup.help")))
             .child(header)
             .child(
                 v_flex()
@@ -164,13 +162,13 @@ impl Render for DedupReview {
                     .child(
                         Button::new("dup-cancel")
                             .ghost()
-                            .label("Annuler")
+                            .label(t!("common.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("dup-all-clean")
                             .outline()
-                            .label("Tout nettoyer")
+                            .label(t!("dedup.clean_all"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.clean(true, window, cx)),
                             ),
@@ -178,7 +176,7 @@ impl Render for DedupReview {
                     .child(
                         Button::new("dup-clean")
                             .primary()
-                            .label(format!("Nettoyer la sélection ({selected})"))
+                            .label(t!("dedup.clean_selected", count = selected))
                             .disabled(selected == 0)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.clean(false, window, cx)),
@@ -221,15 +219,18 @@ fn song_cell(file: &SongFile, root: &Path, cx: &App) -> Div {
 fn info_cell(pair: &DuplicatePair, cx: &App) -> Div {
     let theme = cx.theme();
     let (label, color) = match pair.kind {
-        DuplicateKind::Exact => ("Son identique".to_string(), theme.success),
-        DuplicateKind::SameTitle => ("Même titre".to_string(), theme.warning),
-        DuplicateKind::Laya(p) => (format!("Laya {:.0} %", p * 100.0), theme.warning),
+        DuplicateKind::Exact => (ts!("dedup.same_audio"), theme.success),
+        DuplicateKind::SameTitle => (ts!("dedup.same_title"), theme.warning),
+        DuplicateKind::Laya(p) => (
+            ts!("dedup.laya", percent = format!("{:.0}", p * 100.0)),
+            theme.warning,
+        ),
     };
     let detail = match pair.kind {
-        DuplicateKind::Exact => "Copie exacte".to_string(),
+        DuplicateKind::Exact => ts!("dedup.exact_copy"),
         _ => {
             let gap = (pair.keep.seconds - pair.remove.seconds).abs();
-            format!("À vérifier · Δ {} s", format!("{gap:.1}").replace('.', ","))
+            ts!("dedup.to_check", gap = decimal(&format!("{gap:.1}")))
         }
     };
     v_flex()

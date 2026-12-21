@@ -26,8 +26,21 @@ const TRIES: usize = 3;
 /// Words that mark another take on the song, unless the search asks for one.
 /// Not "mix" or "edit": "Extended Mix" and "Radio Edit" are the same song.
 const OTHER_VERSION: &[&str] = &[
-    "remix", "rmx", "bootleg", "mashup", "rework", "flip", "vip", "nightcore", "slowed", "sped",
-    "reverb", "karaoke", "8d", "reaction", "tutorial",
+    "remix",
+    "rmx",
+    "bootleg",
+    "mashup",
+    "rework",
+    "flip",
+    "vip",
+    "nightcore",
+    "slowed",
+    "sped",
+    "reverb",
+    "karaoke",
+    "8d",
+    "reaction",
+    "tutorial",
 ];
 
 /// The video for `query`, or why there is none.
@@ -48,10 +61,18 @@ pub async fn find_video(
             }
         }
     }
+    let key = if refused.len() == 1 {
+        "search.unavailable_one"
+    } else {
+        "search.unavailable_other"
+    };
     Err(anyhow!(
-        "{} meilleur(s) résultat(s) indisponible(s) ({})",
-        refused.len(),
-        refused.last().map_or("", String::as_str)
+        "{}",
+        t!(
+            key,
+            count = refused.len(),
+            error = refused.last().map_or("", String::as_str)
+        )
     ))
 }
 
@@ -66,7 +87,7 @@ pub async fn candidates(
         .youtube_extractor()
         .search(query, RESULTS)
         .await
-        .map_err(|e| anyhow!("recherche YouTube échouée ({})", short_error(&e)))?;
+        .map_err(|e| anyhow!("{}", t!("search.search_failed", error = short_error(&e))))?;
     let ranked = rank(query, &results.entries, settings).map_err(|e| anyhow!(e))?;
     Ok(ranked.into_iter().cloned().collect())
 }
@@ -87,12 +108,13 @@ pub enum Rejection {
 }
 
 impl Rejection {
-    /// The kind, without the details, for counting.
+    /// The kind, without the details, for counting: the key of its
+    /// "<count> <kind>" message. The keys sort like the French kinds.
     fn kind(&self) -> &'static str {
         match self {
-            Rejection::Duration(_) => "durée hors limites",
-            Rejection::Unwanted(_) => "version non voulue",
-            Rejection::Unrelated => "sans rapport",
+            Rejection::Duration(_) => "search.dropped_duration",
+            Rejection::Unwanted(_) => "search.dropped_unwanted",
+            Rejection::Unrelated => "search.dropped_unrelated",
         }
     }
 }
@@ -100,9 +122,12 @@ impl Rejection {
 impl fmt::Display for Rejection {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Rejection::Duration(s) => write!(f, "durée {}:{:02} hors limites", s / 60, s % 60),
-            Rejection::Unwanted(word) => write!(f, "version non voulue ({word})"),
-            Rejection::Unrelated => f.write_str("sans rapport avec la recherche"),
+            Rejection::Duration(s) => {
+                let duration = format!("{}:{:02}", s / 60, s % 60);
+                f.write_str(&t!("search.rejected_duration", duration = duration))
+            }
+            Rejection::Unwanted(word) => f.write_str(&t!("search.rejected_unwanted", word = word)),
+            Rejection::Unrelated => f.write_str(&t!("search.rejected_unrelated")),
         }
     }
 }
@@ -133,7 +158,7 @@ fn rank<'a>(
     settings: &Settings,
 ) -> Result<Vec<&'a PlaylistEntry>, String> {
     if entries.is_empty() {
-        return Err("aucun résultat sur YouTube".into());
+        return Err(t!("search.no_results").into());
     }
     let wanted = words(query);
     let mut kept = Vec::new();
@@ -148,12 +173,16 @@ fn rank<'a>(
         }
     }
     if kept.is_empty() {
-        let counts: Vec<_> = dropped.iter().map(|(why, n)| format!("{n} {why}")).collect();
-        return Err(format!(
-            "aucun des {} résultats ne convient : {}",
-            entries.len(),
-            counts.join(", ")
-        ));
+        let counts: Vec<_> = dropped
+            .iter()
+            .map(|(why, n)| t!(*why, count = n).to_string())
+            .collect();
+        return Err(t!(
+            "search.none_fits",
+            count = entries.len(),
+            reasons = counts.join(", ")
+        )
+        .into());
     }
     // stable: equal scores keep YouTube's order
     kept.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -168,7 +197,11 @@ fn rank<'a>(
 /// upload, a little off for each word the search did not ask for, more off
 /// for a remix or a slowed version nobody asked for, and a hair off per
 /// place down YouTube's list, so ties keep YouTube's order.
-fn score(wanted: &HashSet<String>, entry: &PlaylistEntry, position: usize) -> Result<f32, Rejection> {
+fn score(
+    wanted: &HashSet<String>,
+    entry: &PlaylistEntry,
+    position: usize,
+) -> Result<f32, Rejection> {
     let channel = entry.uploader.as_deref().unwrap_or("");
     let topic = channel.ends_with(" - Topic");
     let artist = words(channel.trim_end_matches(" - Topic"));
@@ -176,11 +209,17 @@ fn score(wanted: &HashSet<String>, entry: &PlaylistEntry, position: usize) -> Re
     if wanted.is_empty() {
         return Ok(1.0 - position as f32 * 0.01);
     }
-    let found = wanted.iter().filter(|w| title.contains(*w) || artist.contains(*w)).count();
+    let found = wanted
+        .iter()
+        .filter(|w| title.contains(*w) || artist.contains(*w))
+        .count();
     if found == 0 {
         return Err(Rejection::Unrelated);
     }
-    let extra = title.iter().filter(|w| !wanted.contains(*w) && !artist.contains(*w)).count();
+    let extra = title
+        .iter()
+        .filter(|w| !wanted.contains(*w) && !artist.contains(*w))
+        .count();
     let other_version = OTHER_VERSION
         .iter()
         .any(|v| title.contains(*v) && !wanted.contains(*v));
@@ -198,7 +237,10 @@ fn score(wanted: &HashSet<String>, entry: &PlaylistEntry, position: usize) -> Re
 
 /// The words of a title, lowercased, without accents or punctuation.
 fn words(text: &str) -> HashSet<String> {
-    song_key(text).split_whitespace().map(String::from).collect()
+    song_key(text)
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
 /// yt-dlp's own reason ("Sign in to confirm your age"), not the whole
@@ -254,12 +296,23 @@ mod tests {
     #[test]
     fn skips_results_the_filters_refuse() {
         let entries = [
-            entry("Rotterdam Terror Corps - Maniac (1 hour mix)", "Mixes", 3600.0),
+            entry(
+                "Rotterdam Terror Corps - Maniac (1 hour mix)",
+                "Mixes",
+                3600.0,
+            ),
             entry("Rotterdam Terror Corps - Maniac (Live)", "Fan", 400.0),
             entry("Rotterdam Terror Corps - Maniac", "Gabberflow", 418.0),
         ];
-        let ranked = rank("maniac - rotterdam terror corps", &entries, &Settings::default());
-        assert_eq!(titles(&ranked.unwrap()), ["Rotterdam Terror Corps - Maniac"]);
+        let ranked = rank(
+            "maniac - rotterdam terror corps",
+            &entries,
+            &Settings::default(),
+        );
+        assert_eq!(
+            titles(&ranked.unwrap()),
+            ["Rotterdam Terror Corps - Maniac"]
+        );
     }
 
     #[test]
@@ -267,11 +320,24 @@ mod tests {
         let entries = [
             entry("Pyromaniac", "Rotterdam Terror Corps - Topic", 347.0),
             entry("Maniac (Nightcore)", "Rotterdam Terror Corps", 200.0),
-            entry("Rotterdam Terror Corps - Maniac (Bass Remix)", "Someone", 300.0),
-            entry("Maniac (2019 Remaster)", "Rotterdam Terror Corps - Topic", 417.0),
+            entry(
+                "Rotterdam Terror Corps - Maniac (Bass Remix)",
+                "Someone",
+                300.0,
+            ),
+            entry(
+                "Maniac (2019 Remaster)",
+                "Rotterdam Terror Corps - Topic",
+                417.0,
+            ),
             entry("Rotterdam Terror Corps Maniac", "Gabberflow", 418.0),
         ];
-        let ranked = rank("maniac - rotterdam terror corps", &entries, &Settings::default()).unwrap();
+        let ranked = rank(
+            "maniac - rotterdam terror corps",
+            &entries,
+            &Settings::default(),
+        )
+        .unwrap();
         assert_eq!(
             titles(&ranked)[..2],
             ["Maniac (2019 Remaster)", "Rotterdam Terror Corps Maniac"]
@@ -296,12 +362,16 @@ mod tests {
             entry("Artist - Song (Full Album)", "Fan", 3000.0),
             entry("Cat video", "Cats", 200.0),
         ];
+        crate::set_language("fr");
         let why = rank("Artist - Song", &entries, &Settings::default()).unwrap_err();
         assert_eq!(
             why,
             "aucun des 4 résultats ne convient : 1 durée hors limites, 1 sans rapport, 2 version non voulue"
         );
-        assert_eq!(rank("x", &[], &Settings::default()).unwrap_err(), "aucun résultat sur YouTube");
+        assert_eq!(
+            rank("x", &[], &Settings::default()).unwrap_err(),
+            "aucun résultat sur YouTube"
+        );
     }
 
     #[test]
@@ -309,8 +379,13 @@ mod tests {
         let e = "Command 'yt-dlp' failed (exit code: 1): WARNING: x\nERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm your age\n";
         assert_eq!(short_error(&e), "Sign in to confirm your age");
         let e = "ERROR: [youtube] abc: Video unavailable: removed by the uploader";
-        assert_eq!(short_error(&e), "Video unavailable: removed by the uploader");
-        assert_eq!(short_error(&"Timeout after 30s while fetching"), "Timeout after 30s while fetching");
+        assert_eq!(
+            short_error(&e),
+            "Video unavailable: removed by the uploader"
+        );
+        assert_eq!(
+            short_error(&"Timeout after 30s while fetching"),
+            "Timeout after 30s while fetching"
+        );
     }
 }
-

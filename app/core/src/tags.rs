@@ -52,7 +52,10 @@ pub fn read(path: &Path, keys: &[&str]) -> anyhow::Result<Vec<Option<String>>> {
             Some(VorbisFile::read_from(file, options)?.vorbis_comments()),
             keys,
         ),
-        other => bail!("étiquettes non gérées pour le format {other:?}"),
+        other => bail!(
+            "{}",
+            t!("tags.unsupported_format", format = format!("{other:?}"))
+        ),
     })
 }
 
@@ -63,7 +66,7 @@ pub fn read(path: &Path, keys: &[&str]) -> anyhow::Result<Vec<Option<String>>> {
 pub fn write(path: &Path, fields: &[(&str, &str)]) -> anyhow::Result<()> {
     let file_type = file_type(path)?;
     let tmp = temp_path(path);
-    fs::copy(path, &tmp).with_context(|| format!("copie de {}", path.display()))?;
+    fs::copy(path, &tmp).with_context(|| t!("tags.copy", path = path.display()))?;
     let edited = (|| -> anyhow::Result<()> {
         let mut file = OpenOptions::new().read(true).write(true).open(&tmp)?;
         write_to(&mut file, file_type, fields)?;
@@ -87,9 +90,12 @@ pub fn copy_all(from: &Path, to: &Path) -> anyhow::Result<()> {
     let kind = file_type(from)?;
     if file_type(to)? != kind {
         bail!(
-            "formats différents : {} et {}",
-            from.display(),
-            to.display()
+            "{}",
+            t!(
+                "tags.different_formats",
+                from = from.display(),
+                to = to.display()
+            )
         );
     }
     let source = &mut File::open(from)?;
@@ -127,7 +133,10 @@ pub fn copy_all(from: &Path, to: &Path) -> anyhow::Result<()> {
             |f| Some(f.vorbis_comments().clone()),
             |f, t| *f.vorbis_comments_mut() = t,
         ),
-        other => bail!("étiquettes non gérées pour le format {other:?}"),
+        other => bail!(
+            "{}",
+            t!("tags.unsupported_format", format = format!("{other:?}"))
+        ),
     }
 }
 
@@ -158,7 +167,7 @@ fn file_type(path: &Path) -> anyhow::Result<FileType> {
     Probe::open(path)?
         .guess_file_type()?
         .file_type()
-        .with_context(|| format!("format inconnu : {}", path.display()))
+        .with_context(|| t!("tags.unknown_format", path = path.display()))
 }
 
 fn write_to(file: &mut File, file_type: FileType, fields: &[(&str, &str)]) -> anyhow::Result<()> {
@@ -186,7 +195,10 @@ fn write_to(file: &mut File, file_type: FileType, fields: &[(&str, &str)]) -> an
         ),
         FileType::Opus => edit::<OpusFile, _>(file, fields, |f| f.vorbis_comments_mut()),
         FileType::Vorbis => edit::<VorbisFile, _>(file, fields, |f| f.vorbis_comments_mut()),
-        other => bail!("étiquettes non gérées pour le format {other:?}"),
+        other => bail!(
+            "{}",
+            t!("tags.unsupported_format", format = format!("{other:?}"))
+        ),
     }
 }
 

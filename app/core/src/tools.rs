@@ -35,31 +35,31 @@ pub fn installed() -> bool {
 /// Install whichever of yt-dlp and ffmpeg is missing; returns both paths.
 pub async fn ensure(out: &Emitter) -> anyhow::Result<Libraries> {
     let dir = dir();
-    std::fs::create_dir_all(&dir).with_context(|| format!("création de {}", dir.display()))?;
+    std::fs::create_dir_all(&dir).with_context(|| t!("tools.create_dir", path = dir.display()))?;
     let installer = LibraryInstaller::new(dir.clone());
 
     let yt_dlp = dir.join(find_executable("yt-dlp"));
     if !yt_dlp.exists() {
-        out.info("Première utilisation : installation de yt-dlp…");
+        out.info(t!("tools.installing_yt_dlp"));
         installer
             .install_youtube(None)
             .await
-            .context("installation de yt-dlp impossible")?;
+            .context(t!("tools.install_yt_dlp_failed"))?;
     } else if is_older_than(&yt_dlp, MAX_YT_DLP_AGE) {
-        out.info("Mise à jour de yt-dlp…");
+        out.info(t!("tools.updating_yt_dlp"));
         // a failed update leaves the old binary, which usually still works
         if installer.install_youtube(None).await.is_err() {
-            out.info("Mise à jour de yt-dlp impossible, on continue avec l'ancienne version");
+            out.info(t!("tools.update_yt_dlp_failed"));
         }
     }
 
     let ffmpeg = ffmpeg_path();
     if !ffmpeg.exists() {
-        out.info("Première utilisation : installation de ffmpeg (≈ 80 Mo)…");
+        out.info(t!("tools.installing_ffmpeg"));
         installer
             .install_ffmpeg(None)
             .await
-            .context("installation de ffmpeg impossible")?;
+            .context(t!("tools.install_ffmpeg_failed"))?;
     }
     Ok(Libraries::new(yt_dlp, ffmpeg))
 }

@@ -1,6 +1,20 @@
 // No console window behind the app on Windows (release builds)
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+extern crate rust_i18n;
+
+// `t!("key")` everywhere in the crate; a key missing in a language shows the French
+i18n!("locales", fallback = "fr");
+
+/// `t!` as a `SharedString`, for what `t!`'s `Cow<str>` doesn't fit: `.child(…)`,
+/// descriptions, struct fields.
+macro_rules! ts {
+    ($($arg:tt)*) => {
+        gpui_kit::SharedString::from(t!($($arg)*))
+    };
+}
+
 mod ui;
 
 use gpui_kit::{

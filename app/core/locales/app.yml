@@ -1,0 +1,395 @@
+# The job messages (progress, summaries, errors), French and English side by
+# side. Keys: <module>.<what>. `%{name}` is filled by `t!("key", name = value)`.
+# French is the fallback: a key without an `en` line shows its French text.
+# The command line pins French (cli/src/main.rs); the app follows its setting.
+_version: 2
+
+# ---- jobs
+jobs.busy:
+  fr: Une autre tâche est déjà en cours (dans MUSIIIC ou musiiic-cli)
+  en: Another task is already running (in MUSIIIC or musiiic-cli)
+
+# ---- command_line
+command_line.not_bundled:
+  fr: musiiic-cli n'est pas fourni avec cette version
+  en: musiiic-cli is not included in this version
+command_line.not_installed_app:
+  fr: Déplacez d'abord MUSIIIC dans le dossier Applications, puis relancez-le
+  en: Move MUSIIIC to the Applications folder first, then reopen it
+command_line.taken:
+  fr: "%{path} existe déjà et n'est pas un lien : supprimez-le d'abord"
+  en: "%{path} already exists and is not a link: delete it first"
+command_line.macos_only:
+  fr: seulement sur macOS
+  en: macOS only
+
+# ---- tools
+tools.create_dir:
+  fr: création de %{path}
+  en: creating %{path}
+tools.installing_yt_dlp:
+  fr: "Première utilisation : installation de yt-dlp…"
+  en: "First use: installing yt-dlp…"
+tools.install_yt_dlp_failed:
+  fr: installation de yt-dlp impossible
+  en: could not install yt-dlp
+tools.updating_yt_dlp:
+  fr: Mise à jour de yt-dlp…
+  en: Updating yt-dlp…
+tools.update_yt_dlp_failed:
+  fr: Mise à jour de yt-dlp impossible, on continue avec l'ancienne version
+  en: Could not update yt-dlp, continuing with the old version
+tools.installing_ffmpeg:
+  fr: "Première utilisation : installation de ffmpeg (≈ 80 Mo)…"
+  en: "First use: installing ffmpeg (≈ 80 MB)…"
+tools.install_ffmpeg_failed:
+  fr: installation de ffmpeg impossible
+  en: could not install ffmpeg
+
+# ---- align
+align.ffmpeg_not_started:
+  fr: ffmpeg n'a pas démarré
+  en: ffmpeg did not start
+align.decode_failed:
+  fr: "décodage échoué : %{error}"
+  en: "decoding failed: %{error}"
+
+# ---- download
+download.nothing:
+  fr: Rien à télécharger
+  en: Nothing to download
+download.summary:
+  fr: "%{ok} téléchargé(s), %{failed} échec(s)"
+  en: "%{ok} downloaded, %{failed} failed"
+download.stopped:
+  fr: "Arrêté : %{summary}, %{remaining} restant(s)"
+  en: "Stopped: %{summary}, %{remaining} remaining"
+download.cookies_not_found:
+  fr: "fichier de cookies introuvable : %{path}"
+  en: "cookies file not found: %{path}"
+download.yt_dlp_not_started:
+  fr: yt-dlp n'a pas démarré
+  en: yt-dlp did not start
+download.video_not_found:
+  fr: vidéo introuvable (%{error})
+  en: video not found (%{error})
+download.create_failed:
+  fr: impossible de créer %{path}
+  en: could not create %{path}
+download.download_failed:
+  fr: téléchargement échoué (%{error})
+  en: download failed (%{error})
+download.unknown_format:
+  fr: format %{format} inconnu (mp3, m4a, opus, flac, wav ou aiff)
+  en: unknown format %{format} (mp3, m4a, opus, flac, wav or aiff)
+download.encode_failed:
+  fr: "conversion échouée : %{error}"
+  en: "conversion failed: %{error}"
+
+# ---- search
+search.unavailable_one:
+  fr: "%{count} meilleur(s) résultat(s) indisponible(s) (%{error})"
+  en: "The best result is unavailable (%{error})"
+search.unavailable_other:
+  fr: "%{count} meilleur(s) résultat(s) indisponible(s) (%{error})"
+  en: "The %{count} best results are unavailable (%{error})"
+search.search_failed:
+  fr: recherche YouTube échouée (%{error})
+  en: YouTube search failed (%{error})
+search.dropped_duration:
+  fr: "%{count} durée hors limites"
+  en: "%{count} too long or too short"
+search.dropped_unwanted:
+  fr: "%{count} version non voulue"
+  en: "%{count} with an unwanted word"
+search.dropped_unrelated:
+  fr: "%{count} sans rapport"
+  en: "%{count} unrelated"
+search.rejected_duration:
+  fr: durée %{duration} hors limites
+  en: length %{duration} out of range
+search.rejected_unwanted:
+  fr: version non voulue (%{word})
+  en: unwanted version (%{word})
+search.rejected_unrelated:
+  fr: sans rapport avec la recherche
+  en: unrelated to the search
+search.no_results:
+  fr: aucun résultat sur YouTube
+  en: no results on YouTube
+search.none_fits:
+  fr: "aucun des %{count} résultats ne convient : %{reasons}"
+  en: "none of the %{count} results fit: %{reasons}"
+
+# ---- dedup
+dedup.to_analyze_one:
+  fr: 1 morceaux à analyser
+  en: 1 song to analyze
+dedup.to_analyze_other:
+  fr: "%{count} morceaux à analyser"
+  en: "%{count} songs to analyze"
+dedup.comparing_audio:
+  fr: Comparaison du son de %{count} fichiers de même durée…
+  en: Comparing the audio of %{count} files of the same length…
+dedup.same_start:
+  fr: "%{count} fichiers commencent pareil : comparaison complète…"
+  en: "%{count} files start the same: comparing them in full…"
+dedup.found_none:
+  fr: Aucun doublon trouvé
+  en: No duplicates found
+dedup.found_one:
+  fr: 1 doublon(s) trouvé(s)
+  en: 1 duplicate found
+dedup.found_other:
+  fr: "%{count} doublon(s) trouvé(s)"
+  en: "%{count} duplicates found"
+dedup.moved_one:
+  fr: 1 fichier(s) déplacé(s) dans duplicates/
+  en: 1 file moved to duplicates/
+dedup.moved_other:
+  fr: "%{count} fichier(s) déplacé(s) dans duplicates/"
+  en: "%{count} files moved to duplicates/"
+dedup.unreadable:
+  fr: "%{file} : illisible (%{error})"
+  en: "%{file}: unreadable (%{error})"
+dedup.downloading_laya:
+  fr: Téléchargement du modèle Laya (≈ 840 Mo), puis vérification…
+  en: Downloading the Laya model (≈ 840 MB), then checking it…
+dedup.laya_unavailable:
+  fr: "Laya indisponible : %{error}"
+  en: "Laya unavailable: %{error}"
+dedup.laya_ready:
+  fr: Classificateur Laya prêt
+  en: Laya classifier ready
+dedup.laya_pairs_one:
+  fr: "Laya : 1 paire(s) de titres proches à comparer. Chargement du modèle (≈ 840 Mo téléchargés la première fois)…"
+  en: "Laya: 1 pair of similar titles to compare. Loading the model (≈ 840 MB downloaded the first time)…"
+dedup.laya_pairs_other:
+  fr: "Laya : %{count} paire(s) de titres proches à comparer. Chargement du modèle (≈ 840 Mo téléchargés la première fois)…"
+  en: "Laya: %{count} pairs of similar titles to compare. Loading the model (≈ 840 MB downloaded the first time)…"
+dedup.laya_skipped:
+  fr: Laya indisponible, comparaison ignorée (%{error})
+  en: Laya unavailable, comparison skipped (%{error})
+
+# ---- library
+library.create_failed:
+  fr: "Impossible de créer %{path} : %{error}"
+  en: "Could not create %{path}: %{error}"
+library.config_not_saved:
+  fr: "Réglage non enregistré : %{error}"
+  en: "Setting not saved: %{error}"
+
+# ---- quality
+quality.failed:
+  fr: "✗ %{file} : %{error}"
+  en: "✗ %{file}: %{error}"
+quality.grade_count:
+  fr: "%{grade} : %{count}"
+  en: "%{grade}: %{count}"
+quality.summary:
+  fr: "%{analyzed} analysé(s), %{kept} déjà fait(s), %{failed} en échec"
+  en: "%{analyzed} analyzed, %{kept} already done, %{failed} failed"
+quality.summary_with_grades:
+  fr: "%{summary} — %{grades}"
+  en: "%{summary} — %{grades}"
+quality.summary_stopped:
+  fr: "%{summary} (arrêté)"
+  en: "%{summary} (stopped)"
+
+# ---- tags
+tags.unsupported_format:
+  fr: étiquettes non gérées pour le format %{format}
+  en: tags not supported for the %{format} format
+tags.copy:
+  fr: copie de %{path}
+  en: copying %{path}
+tags.different_formats:
+  fr: "formats différents : %{from} et %{to}"
+  en: "different formats: %{from} and %{to}"
+tags.unknown_format:
+  fr: "format inconnu : %{path}"
+  en: "unknown format: %{path}"
+
+# ---- upgrade
+upgrade.rekordbox_synced_one:
+  fr: "%{summary} — 1 morceau(x) Rekordbox mis à jour"
+  en: "%{summary} — 1 Rekordbox track updated"
+upgrade.rekordbox_synced_other:
+  fr: "%{summary} — %{count} morceau(x) Rekordbox mis à jour"
+  en: "%{summary} — %{count} Rekordbox tracks updated"
+upgrade.rekordbox_not_synced:
+  fr: "%{summary} — Rekordbox non mis à jour : %{error}"
+  en: "%{summary} — Rekordbox not updated: %{error}"
+upgrade.nothing:
+  fr: Rien à remplacer
+  en: Nothing to replace
+upgrade.replace_failed:
+  fr: "remplacement échoué : %{error}"
+  en: "replacement failed: %{error}"
+upgrade.summary:
+  fr: "%{replaced} remplacé(s), %{none_better} sans meilleure version, %{failed} échec(s)"
+  en: "%{replaced} replaced, %{none_better} with no better version, %{failed} failed"
+upgrade.unsupported_format:
+  fr: format %{format} non géré
+  en: format %{format} not supported
+upgrade.analyzing_song:
+  fr: analyse du morceau
+  en: analyzing the song
+upgrade.already_a:
+  fr: déjà noté A
+  en: already graded A
+upgrade.tried_one:
+  fr: "1 résultat(s) essayé(s) : %{reasons}"
+  en: "1 result tried: %{reasons}"
+upgrade.tried_other:
+  fr: "%{count} résultat(s) essayé(s) : %{reasons}"
+  en: "%{count} results tried: %{reasons}"
+# Between the reasons of upgrade.tried_*
+upgrade.reason_separator:
+  fr: " ; "
+  en: "; "
+upgrade.shorter:
+  fr: plus courte (%{length})
+  en: shorter (%{length})
+upgrade.longer:
+  fr: plus longue (%{length})
+  en: longer (%{length})
+upgrade.video_unavailable:
+  fr: vidéo indisponible (%{error})
+  en: video unavailable (%{error})
+upgrade.compare_failed:
+  fr: comparaison impossible
+  en: could not compare
+upgrade.other_recording:
+  fr: autre enregistrement (%{percent} % semblable)
+  en: another recording (%{percent}% similar)
+upgrade.start_missing:
+  fr: début manquant (%{seconds} s)
+  en: start missing (%{seconds} s)
+upgrade.analyzing_copy:
+  fr: analyse de la copie
+  en: analyzing the copy
+upgrade.end_missing:
+  fr: fin manquante (%{length})
+  en: end missing (%{length})
+upgrade.not_better:
+  fr: note %{grade}, pas mieux que %{old}
+  en: grade %{grade}, no better than %{old}
+upgrade.compare_after_encoding_failed:
+  fr: comparaison impossible après encodage
+  en: could not compare after encoding
+upgrade.line_up_failed:
+  fr: alignement impossible
+  en: could not line up
+upgrade.tags:
+  fr: étiquettes
+  en: tags
+upgrade.song_folder:
+  fr: dossier du morceau
+  en: the song's folder
+upgrade.moving_to_replaced:
+  fr: déplacement dans replaced/
+  en: moving to replaced/
+upgrade.putting_in_place:
+  fr: mise en place de la copie
+  en: putting the copy in place
+# The decimal point in numbers like "1,3 s"
+upgrade.decimal_separator:
+  fr: ","
+  en: "."
+
+# ---- rekordbox (the sort's progress lines are "label : value", in English
+# "label: value": the app splits them into a table)
+rekordbox.running:
+  fr: "Rekordbox est ouvert : fermez-le puis relancez."
+  en: "Rekordbox is open: close it, then try again."
+rekordbox.db_unreadable:
+  fr: Base Rekordbox introuvable ou illisible (%{error})
+  en: Rekordbox database not found or unreadable (%{error})
+rekordbox.tracks:
+  fr: "Morceaux dans Rekordbox : %{count}"
+  en: "Songs in Rekordbox: %{count}"
+rekordbox.playlists:
+  fr: "Playlists : %{count}"
+  en: "Playlists: %{count}"
+rekordbox.in_playlist:
+  fr: "Morceaux dans une playlist : %{count}"
+  en: "Songs in a playlist: %{count}"
+rekordbox.to_relink:
+  fr: "Chemins Rekordbox à corriger : %{count}"
+  en: "Rekordbox paths to fix: %{count}"
+rekordbox.to_unsorted:
+  fr: "%{main} → %{unsorted} (dans aucune playlist) : %{count}"
+  en: "%{main} → %{unsorted} (in no playlist): %{count}"
+rekordbox.to_main:
+  fr: "%{unsorted} → %{main} (ajoutés à une playlist) : %{count}"
+  en: "%{unsorted} → %{main} (added to a playlist): %{count}"
+rekordbox.lost:
+  fr: "Morceaux de playlist sans fichier dans la bibliothèque (ignorés) : %{count}"
+  en: "Playlist songs with no file in the library (skipped): %{count}"
+rekordbox.changes_one:
+  fr: 1 changement(s) à appliquer
+  en: 1 change to apply
+rekordbox.changes_other:
+  fr: "%{count} changement(s) à appliquer"
+  en: "%{count} changes to apply"
+rekordbox.moved_one:
+  fr: "1 morceau(x) déplacé(s). Sauvegarde Rekordbox : %{backup}"
+  en: "1 song moved. Rekordbox backup: %{backup}"
+rekordbox.moved_other:
+  fr: "%{count} morceau(x) déplacé(s). Sauvegarde Rekordbox : %{backup}"
+  en: "%{count} songs moved. Rekordbox backup: %{backup}"
+rekordbox.backup:
+  fr: sauvegarde de master.db
+  en: backing up master.db
+rekordbox.create_dir:
+  fr: création de %{path}
+  en: creating %{path}
+rekordbox.move:
+  fr: déplacement de %{path}
+  en: moving %{path}
+rekordbox.write:
+  fr: écriture de %{path}
+  en: writing %{path}
+rekordbox.anlz_truncated:
+  fr: fichier ANLZ tronqué
+  en: truncated ANLZ file
+rekordbox.anlz_not_anlz:
+  fr: pas un fichier ANLZ
+  en: not an ANLZ file
+rekordbox.anlz_bad_tag:
+  fr: tag ANLZ invalide
+  en: invalid ANLZ tag
+rekordbox.ppth_unexpected:
+  fr: tag PPTH inattendu
+  en: unexpected PPTH tag
+rekordbox.ppth_truncated:
+  fr: tag PPTH tronqué
+  en: truncated PPTH tag
+rekordbox.ppth_missing:
+  fr: pas de tag PPTH
+  en: no PPTH tag
+rekordbox.file_missing:
+  fr: le fichier '%{path}' n'existe pas
+  en: the file '%{path}' does not exist
+rekordbox.no_update_count:
+  fr: agentRegistry.localUpdateCount introuvable
+  en: agentRegistry.localUpdateCount not found
+rekordbox.track_not_found:
+  fr: morceau %{id} introuvable dans la base
+  en: track %{id} not found in the database
+rekordbox.env_unset:
+  fr: "%{name} non défini"
+  en: "%{name} not set"
+rekordbox.read:
+  fr: lecture de '%{path}'
+  en: reading '%{path}'
+rekordbox.no_db_path:
+  fr: pas de db-path dans '%{path}'
+  en: no db-path in '%{path}'
+rekordbox.key:
+  fr: "clé : %{error}"
+  en: "key: %{error}"
+rekordbox.bad_base85:
+  fr: base85 invalide
+  en: invalid base85

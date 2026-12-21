@@ -28,7 +28,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
+    SharedString, Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::audio_analysis::Report;
 use music_core::dedup::DuplicatePair;
@@ -55,12 +55,12 @@ struct SortToast;
 /// A job that is running.
 struct Job {
     task: jobs::Task,
-    title: &'static str,
     /// The newest thing the job said: shown in its toast
     line: String,
     /// Everything it said, for the summary (the sort's breakdown)
     details: Vec<String>,
-    failures: Vec<String>,
+    /// The songs that failed and why
+    failures: Vec<(String, String)>,
     /// The songs downloading (their place in the list) and how far each is, in percent
     under_way: BTreeMap<usize, u8>,
     done: usize,
@@ -77,6 +77,21 @@ struct Job {
 impl Job {
     fn kind(&self) -> JobKind {
         self.task.kind()
+    }
+
+    /// What the job does, for its toast: looked up each time, so it follows
+    /// a change of language.
+    fn title(&self) -> SharedString {
+        match &self.task {
+            jobs::Task::Download => ts!("job.download"),
+            jobs::Task::FindDuplicates => ts!("job.find_duplicates"),
+            jobs::Task::CleanDuplicates(_) => ts!("job.clean_duplicates"),
+            jobs::Task::Sort { apply: false } => ts!("job.sort_preview"),
+            jobs::Task::Sort { apply: true } => ts!("job.sort_apply"),
+            jobs::Task::FetchClassifier => ts!("job.classifier"),
+            jobs::Task::GradeLibrary { .. } => ts!("job.grade"),
+            jobs::Task::Upgrade(_) => ts!("job.upgrade"),
+        }
     }
 
     /// How far the download is, in percent: the songs handled plus their share
@@ -174,16 +189,6 @@ impl MusicApp {
         window.remove_notification::<SortToast>(cx);
         self.found.clear();
         self.analyses_scan = None;
-        let title = match &task {
-            jobs::Task::Download => "Téléchargement",
-            jobs::Task::FindDuplicates => "Recherche des doublons",
-            jobs::Task::CleanDuplicates(_) => "Rangement des doublons",
-            jobs::Task::Sort { apply: false } => "Analyse des playlists Rekordbox",
-            jobs::Task::Sort { apply: true } => "Mise à jour des dossiers",
-            jobs::Task::FetchClassifier => "Classificateur Laya",
-            jobs::Task::GradeLibrary { .. } => "Analyse de la qualité audio",
-            jobs::Task::Upgrade(_) => "Recherche de meilleures versions",
-        };
 
         let settings = settings_store::get(cx).clone();
         let (rx, stop) = jobs::run(task.clone(), self.library.clone(), settings);
@@ -200,7 +205,6 @@ impl MusicApp {
         });
         self.job = Some(Job {
             task,
-            title,
             line: String::new(),
             details: vec![],
             failures: vec![],
@@ -236,7 +240,9 @@ impl MusicApp {
                 self.scan_analyses(cx);
                 match (result, job) {
                     (Err(e), _) => window.push_notification(
-                        Notification::error(e).title("Erreur").autohide(false),
+                        Notification::error(e)
+                            .title(ts!("common.error"))
+                            .autohide(false),
                         cx,
                     ),
                     (Ok(()), Some(job)) => self.finished(job, window, cx),
@@ -284,7 +290,7 @@ impl MusicApp {
                 job.under_way.remove(&index);
                 job.done += 1;
                 job.line = format!("✗ {query}");
-                job.failures.push(format!("✗ {query} : {reason}"));
+                job.failures.push((query, reason));
                 self.reload();
             }
             Event::Info { message } => {
@@ -310,7 +316,10 @@ impl MusicApp {
 
     /// The toast (or dialog) that follows a job that went well.
     fn finished(&mut self, job: Job, window: &mut Window, cx: &mut Context<Self>) {
-        let summary = job.summary.clone().unwrap_or_else(|| "Terminé".into());
+        let summary = job
+            .summary
+            .clone()
+            .unwrap_or_else(|| t!("job.done").into_owned());
         let note = match job.task {
             jobs::Task::FindDuplicates if !self.found.is_empty() => {
                 self.review_duplicates(window, cx);
@@ -329,7 +338,7 @@ impl MusicApp {
                         let apply = Button::new("sort-apply")
                             .primary()
                             .small()
-                            .label("Appliquer")
+                            .label(t!("job.sort_apply_button"))
                             .on_click(move |_, window, cx| {
                                 let _ = app.update(cx, |app, cx| {
                                     app.start(jobs::Task::Sort { apply: true }, window, cx)
@@ -346,7 +355,7 @@ impl MusicApp {
                                         div()
                                             .text_xs()
                                             .text_color(cx.theme().warning)
-                                            .child("Fermez Rekordbox avant d'appliquer."),
+                                            .child(ts!("job.sort_close_rekordbox")),
                                     )
                                     .child(apply),
                             )
@@ -361,9 +370,14 @@ impl MusicApp {
                     .autohide(false)
             }
             jobs::Task::Download | jobs::Task::Upgrade(_) if !job.failures.is_empty() => {
-                let mut lines = job.failures.iter().take(5).cloned().collect::<Vec<_>>();
+                let mut lines = job
+                    .failures
+                    .iter()
+                    .take(5)
+                    .map(|(query, reason)| t!("job.failure", query = query, reason = reason))
+                    .collect::<Vec<_>>();
                 if job.failures.len() > 5 {
-                    lines.push(format!("… et {} autre(s)", job.failures.len() - 5));
+                    lines.push(t!("job.more_failures", count = job.failures.len() - 5));
                 }
                 Notification::warning(lines.join("\n"))
                     .title(summary)
@@ -378,16 +392,14 @@ impl MusicApp {
 
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            window.push_notification(
-                Notification::error("Le presse-papier ne contient pas de texte"),
-                cx,
-            );
+            window.push_notification(Notification::error(ts!("job.clipboard_empty")), cx);
             return;
         };
         let note = match List::ToDownload.add_lines(&text) {
-            Ok(0) => Notification::info("Ces morceaux sont déjà dans la liste"),
-            Ok(n) => Notification::success(format!("{n} morceau(x) ajouté(s)")),
-            Err(e) => Notification::error(format!("Erreur : {e}")),
+            Ok(0) => Notification::info(ts!("job.already_listed")),
+            Ok(1) => Notification::success(ts!("job.songs_added_one", count = 1)),
+            Ok(n) => Notification::success(ts!("job.songs_added", count = n)),
+            Err(e) => Notification::error(ts!("common.error_detail", error = e)),
         };
         window.push_notification(note, cx);
         self.reload();
@@ -402,7 +414,10 @@ impl MusicApp {
         cx: &mut Context<Self>,
     ) {
         if let Err(e) = change() {
-            window.push_notification(Notification::error(format!("Erreur : {e}")), cx);
+            window.push_notification(
+                Notification::error(ts!("common.error_detail", error = e)),
+                cx,
+            );
         }
         self.reload();
         cx.notify();
@@ -413,7 +428,7 @@ impl MusicApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choisir".into()),
+            prompt: Some(ts!("common.choose")),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await
@@ -470,19 +485,19 @@ impl Render for MusicApp {
                         div()
                             .flex_1()
                             .truncate()
-                            .child(format!("Bibliothèque : {}", self.library.root.display())),
+                            .child(ts!("common.library", path = self.library.root.display())),
                     )
                     .child(
                         Button::new("settings")
                             .ghost()
                             .icon(IconName::Settings)
-                            .label("Paramètres")
+                            .label(t!("common.settings"))
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Settings, cx))),
                     )
                     .child(
                         Button::new("library")
                             .outline()
-                            .label("Changer de dossier…")
+                            .label(t!("common.change_folder"))
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|app, _, window, cx| {
                                 if app.job.is_none() {
@@ -510,10 +525,17 @@ fn card(cx: &App) -> Div {
 fn format_size(bytes: u64) -> String {
     let gb = bytes as f64 / 1e9;
     if gb >= 1.0 {
-        format!("{gb:.1} Go").replace('.', ",")
+        let value = decimal(&format!("{gb:.1}"));
+        t!("common.gigabytes", value = value).into_owned()
     } else {
-        format!("{:.0} Mo", bytes as f64 / 1e6)
+        let value = format!("{:.0}", bytes as f64 / 1e6);
+        t!("common.megabytes", value = value).into_owned()
     }
+}
+
+/// A formatted number with the UI language's decimal mark ("4.5" → "4,5" in French).
+fn decimal(number: &str) -> String {
+    number.replace('.', &t!("common.decimal_separator"))
 }
 
 /// 245.3 → "4:05"
@@ -522,15 +544,29 @@ fn minutes(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// The sort's "label : value" lines as a table: muted label, bold value on the right.
+/// The sort's "label : value" lines (from `music_core`; "label: value" in
+/// English) as a table.
 fn parse_details(lines: &[String], cx: &App) -> Div {
+    details_table(
+        lines
+            .iter()
+            // "label : value" in French, "label: value" in English
+            .map(|line| match line.rsplit_once(": ") {
+                Some((label, value)) => (label.trim_end(), value),
+                None => (line.as_str(), ""),
+            }),
+        cx,
+    )
+}
+
+/// Label and value pairs as a table: muted label, bold value on the right.
+fn details_table<'a>(rows: impl IntoIterator<Item = (&'a str, &'a str)>, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     v_flex()
         .mt_1()
         .gap_1p5()
         .text_sm()
-        .children(lines.iter().map(|line| {
-            let (label, value) = line.rsplit_once(" : ").unwrap_or((line.as_str(), ""));
+        .children(rows.into_iter().map(|(label, value)| {
             h_flex()
                 .items_start()
                 .gap_4()
@@ -600,6 +636,8 @@ mod tests {
 
     #[test]
     fn sizes_are_metric() {
+        // the locale is global: tests only ever set French
+        music_core::set_language("fr");
         assert_eq!(format_size(12_340_000_000), "12,3 Go");
         assert_eq!(format_size(456_000_000), "456 Mo");
     }

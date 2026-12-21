@@ -63,9 +63,7 @@ fn link_state(cli: &Path, link: &Path) -> State {
 /// Link `~/.local/bin/musiiic-cli` to the app's copy; returns the link.
 pub fn install() -> io::Result<PathBuf> {
     let (Some(cli), Some(dir)) = (bundled(), bin_dir()) else {
-        return Err(io::Error::other(
-            "musiiic-cli n'est pas fourni avec cette version",
-        ));
+        return Err(io::Error::other(t!("command_line.not_bundled")));
     };
     let link = dir.join(NAME);
     install_link(&cli, &link)?;
@@ -76,14 +74,12 @@ fn install_link(cli: &Path, link: &Path) -> io::Result<()> {
     match link_state(cli, link) {
         State::Installed => return Ok(()),
         State::NotInstalledApp => {
-            return Err(io::Error::other(
-                "Déplacez d'abord MUSIIIC dans le dossier Applications, puis relancez-le",
-            ));
+            return Err(io::Error::other(t!("command_line.not_installed_app")));
         }
         State::Taken => {
-            return Err(io::Error::other(format!(
-                "{} existe déjà et n'est pas un lien : supprimez-le d'abord",
-                link.display()
+            return Err(io::Error::other(t!(
+                "command_line.taken",
+                path = link.display()
             )));
         }
         State::Missing | State::NotBundled => {}
@@ -105,7 +101,7 @@ fn symlink(target: &Path, link: &Path) -> io::Result<()> {
 
 #[cfg(not(unix))]
 fn symlink(_: &Path, _: &Path) -> io::Result<()> {
-    Err(io::Error::other("seulement sur macOS"))
+    Err(io::Error::other(t!("command_line.macos_only")))
 }
 
 /// Whether `dir` is on the PATH of the user's terminal: an app opened from

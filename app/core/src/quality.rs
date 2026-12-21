@@ -220,7 +220,11 @@ pub fn grade_library(lib: &Library, force: bool, stop: &Stop, out: &Emitter) -> 
                             grade,
                             report,
                         }),
-                        Err(e) => out.info(format!("✗ {} : {e:#}", relative(path, lib))),
+                        Err(e) => out.info(t!(
+                            "quality.failed",
+                            file = relative(path, lib),
+                            error = format!("{e:#}")
+                        )),
                     }
                     let done = done.fetch_add(1, Ordering::Relaxed) + 1;
                     out.emit(Event::Progress { done, total });
@@ -270,17 +274,25 @@ impl Tally {
             .iter()
             .zip(self.grades)
             .filter(|(_, n)| *n > 0)
-            .map(|(g, n)| format!("{g} : {n}"))
+            .map(|(g, n)| t!("quality.grade_count", grade = g, count = n).to_string())
             .collect();
-        let mut s = format!(
-            "{} analysé(s), {} déjà fait(s), {} en échec",
-            self.analyzed, self.kept, self.failed
-        );
+        let mut s = t!(
+            "quality.summary",
+            analyzed = self.analyzed,
+            kept = self.kept,
+            failed = self.failed
+        )
+        .to_string();
         if !grades.is_empty() {
-            s += &format!(" — {}", grades.join(", "));
+            s = t!(
+                "quality.summary_with_grades",
+                summary = s,
+                grades = grades.join(", ")
+            )
+            .to_string();
         }
         if stopped {
-            s += " (arrêté)";
+            s = t!("quality.summary_stopped", summary = s).to_string();
         }
         s
     }

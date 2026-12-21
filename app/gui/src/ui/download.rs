@@ -3,7 +3,9 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
-use gpui_kit::{AnyElement, App, Context, Div, ParentElement as _, Styled as _, div, prelude::*};
+use gpui_kit::{
+    AnyElement, App, Context, Div, ParentElement as _, SharedString, Styled as _, div, prelude::*,
+};
 use music_core::jobs::{self, JobKind};
 use music_core::library::{self, List};
 
@@ -18,8 +20,12 @@ impl MusicApp {
         let start = Button::new("start")
             .primary()
             .label(match downloading {
-                Some(job) => format!("Téléchargement {}/{}…", job.done + 1, job.total.max(1)),
-                None => "Procéder au téléchargement".into(),
+                Some(job) => t!(
+                    "download.downloading",
+                    current = job.done + 1,
+                    total = job.total.max(1)
+                ),
+                None => t!("download.start"),
             })
             .loading(downloading.is_some())
             .disabled(busy || self.to_download.is_empty())
@@ -31,9 +37,9 @@ impl MusicApp {
             Button::new("stop")
                 .danger()
                 .label(if job.stopping {
-                    "Arrêt…"
+                    t!("home.stopping")
                 } else {
-                    "Arrêter"
+                    t!("home.stop")
                 })
                 .disabled(job.stopping)
                 .on_click(cx.listener(|app, _, _, cx| app.stop(cx)))
@@ -42,7 +48,7 @@ impl MusicApp {
         let clear = |id: &'static str, empty: bool, list: List| {
             Button::new(id)
                 .ghost()
-                .label("Vider")
+                .label(t!("download.clear"))
                 .disabled(busy || empty)
                 .on_click(cx.listener(move |app, _, window, cx| {
                     if app.job.is_none() {
@@ -65,7 +71,7 @@ impl MusicApp {
                 d.child(
                     Button::new("retry")
                         .outline()
-                        .label("Tout remettre à télécharger")
+                        .label(t!("download.retry_all"))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, window, cx| {
                             if app.job.is_none() {
@@ -85,13 +91,13 @@ impl MusicApp {
                     .child(
                         Button::new("back")
                             .ghost()
-                            .label("← Retour")
+                            .label(t!("common.back"))
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
                     )
                     .child(
                         Button::new("paste")
                             .flex_1()
-                            .label("Coller du presse-papier")
+                            .label(t!("download.paste"))
                             .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
                     ),
             )
@@ -104,7 +110,7 @@ impl MusicApp {
                     .min_h_0()
                     .child(song_list(
                         "todo",
-                        format!("À télécharger ({})", self.to_download.len()),
+                        ts!("download.to_download", count = self.to_download.len()),
                         &self.to_download,
                         current.as_deref(),
                         Some(todo_footer),
@@ -112,7 +118,7 @@ impl MusicApp {
                     ))
                     .child(song_list(
                         "failed",
-                        format!("Échec du téléchargement ({})", self.failed.len()),
+                        ts!("download.failed", count = self.failed.len()),
                         &self.failed,
                         None,
                         Some(failed_footer),
@@ -124,7 +130,7 @@ impl MusicApp {
 
 fn song_list(
     id: &'static str,
-    title: String,
+    title: SharedString,
     songs: &[String],
     current: Option<&str>,
     footer: Option<AnyElement>,

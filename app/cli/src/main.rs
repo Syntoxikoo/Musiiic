@@ -133,6 +133,9 @@ const KEYS: [Key; 10] = [
 ];
 
 fn main() -> ExitCode {
+    // The command line stays in French whatever the app's language: scripts
+    // (raycast/) read its output, and clap's help comes from the doc comments
+    music_core::set_language("fr");
     let cli = Cli::parse();
     let json = cli.json;
     match run(cli) {

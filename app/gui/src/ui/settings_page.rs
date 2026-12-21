@@ -1,5 +1,5 @@
-//! The Paramètres screen, built with gpui-kit's Settings: a Téléchargement
-//! page (search filters, file format, speed) and a Général page (the library's main
+//! The Settings screen, built with gpui-kit's Settings: a Downloads
+//! page (search filters, file format, speed) and a General page (the library's main
 //! folder, theme, font, main colour, the optional Laya classifier, the
 //! musiiic-cli command on macOS).
 
@@ -17,7 +17,7 @@ use super::theme::{ACCENTS, theme_options};
 use super::*;
 use music_core::command_line::{self, State as CommandState};
 use music_core::dedup;
-use music_core::settings::{BROWSERS, CODECS, QUALITIES, SPEEDS, Settings};
+use music_core::settings::{BROWSERS, CODECS, LANGUAGES, QUALITIES, SPEEDS, Settings};
 
 impl MusicApp {
     pub(super) fn settings_screen(&self, cx: &mut Context<Self>) -> Div {
@@ -33,7 +33,7 @@ impl MusicApp {
                 h_flex().child(
                     Button::new("settings-back")
                         .ghost()
-                        .label("← Retour")
+                        .label(t!("common.back"))
                         .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
                 ),
             )
@@ -55,22 +55,20 @@ impl MusicApp {
     }
 }
 
-// ---- Téléchargement ---------------------------------------------------------
+// ---- Downloads --------------------------------------------------------------
 
 fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
     let defaults = Settings::default();
-    SettingPage::new("Téléchargement")
+    SettingPage::new(t!("settings.download_page"))
         .icon(IconName::ArrowDown)
         .default_open(true)
         .group(
             SettingGroup::new()
-                .title("Résultats acceptés")
-                .description(
-                    "Une recherche dont le premier résultat est refusé va dans « Échecs ».",
-                )
+                .title(t!("settings.accepted_results"))
+                .description(t!("settings.accepted_results_description"))
                 .item(
                     SettingItem::new(
-                        "Durée minimale (secondes)",
+                        t!("settings.min_duration"),
                         number(
                             0.,
                             3600.,
@@ -80,11 +78,11 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                             |s, v| s.min_duration_s = v,
                         ),
                     )
-                    .description("Écarte les extraits et les intros."),
+                    .description(ts!("settings.min_duration_description")),
                 )
                 .item(
                     SettingItem::new(
-                        "Durée maximale (secondes)",
+                        t!("settings.max_duration"),
                         number(
                             60.,
                             7200.,
@@ -94,11 +92,11 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                             |s, v| s.max_duration_s = v,
                         ),
                     )
-                    .description("Écarte les mixes et les albums entiers."),
+                    .description(ts!("settings.max_duration_description")),
                 )
                 .item(
                     SettingItem::new(
-                        "Mots à éviter",
+                        t!("settings.unwanted_words"),
                         SettingField::input(
                             |cx| settings_store::get(cx).unwanted_words.join(", ").into(),
                             |text: SharedString, cx| {
@@ -113,17 +111,14 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                         )
                         .default_value(defaults.unwanted_words.join(", ")),
                     )
-                    .description(
-                        "Séparés par des virgules. Un titre qui contient l'un de ces mots \
-                         entiers est refusé.",
-                    ),
+                    .description(ts!("settings.unwanted_words_description")),
                 ),
         )
         .group(
             SettingGroup::new()
-                .title("Fichier")
+                .title(t!("settings.file"))
                 .item(SettingItem::new(
-                    "Format",
+                    t!("settings.format"),
                     SettingField::dropdown(
                         CODECS
                             .iter()
@@ -138,7 +133,7 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                 ))
                 .item(
                     SettingItem::new(
-                        "Qualité",
+                        t!("settings.quality"),
                         SettingField::dropdown(
                             QUALITIES
                                 .iter()
@@ -153,17 +148,17 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                         )
                         .default_value(defaults.quality_kbps.to_string()),
                     )
-                    .description("Sans effet en flac et wav, qui ne perdent rien."),
+                    .description(ts!("settings.quality_description")),
                 ),
         )
         .group(
-            SettingGroup::new().title("Connexion").item(
+            SettingGroup::new().title(t!("settings.connection")).item(
                 SettingItem::new(
-                    "Vitesse",
+                    t!("settings.speed"),
                     SettingField::dropdown(
                         SPEEDS
                             .iter()
-                            .map(|s| (s.to_string().into(), speed_name(s).into()))
+                            .map(|s| (s.to_string().into(), speed_name(s)))
                             .collect(),
                         |cx| settings_store::get(cx).speed.clone().into(),
                         |speed: SharedString, cx| {
@@ -172,26 +167,18 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                     )
                     .default_value(defaults.speed),
                 )
-                .description(
-                    "Prudente : 2 morceaux à la fois, pour une connexion lente (< 50 Mb/s). \
-                     Équilibrée : 3. Rapide : 4, pour la fibre (> 500 Mb/s). Plus rapide, \
-                     YouTube risque de demander de prouver que vous n'êtes pas un robot.",
-                ),
+                .description(ts!("settings.speed_description")),
             ),
         )
         .group(
             SettingGroup::new()
-                .title("Compte")
-                .description(
-                    "Des cookies pour que yt-dlp soit connecté à YouTube comme vous : utile \
-                     quand YouTube demande de prouver que vous n'êtes pas un robot, ou pour \
-                     les vidéos réservées aux adultes ou aux membres.",
-                )
+                .title(t!("settings.account"))
+                .description(t!("settings.account_description"))
                 .item(
                     SettingItem::new(
-                        "Cookies du navigateur",
+                        t!("settings.browser_cookies"),
                         SettingField::dropdown(
-                            std::iter::once((SharedString::default(), "Aucun".into()))
+                            std::iter::once((SharedString::default(), ts!("settings.none")))
                                 .chain(
                                     BROWSERS
                                         .iter()
@@ -207,36 +194,30 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                         )
                         .default_value(defaults.cookies_browser),
                     )
-                    .description(
-                        "yt-dlp lit les cookies de ce navigateur. Ignoré quand un fichier de \
-                     cookies est choisi.",
-                    ),
+                    .description(ts!("settings.browser_cookies_description")),
                 )
                 .item(
                     SettingItem::new(
-                        "Fichier de cookies",
+                        t!("settings.cookies_file"),
                         SettingField::render(move |_, _, cx| cookies_file_field(&app, cx)),
                     )
-                    .description(
-                        "Un cookies.txt au format Netscape, exporté par une extension de \
-                     navigateur. A priorité sur le navigateur choisi ci-dessus.",
-                    ),
+                    .description(ts!("settings.cookies_file_description")),
                 ),
         )
 }
 
-/// The chosen file's name, with Choisir… and, once one is chosen, Retirer.
+/// The chosen file's name, with Choose… and, once one is chosen, Remove.
 fn cookies_file_field(app: &WeakEntity<MusicApp>, cx: &App) -> Div {
     let file = settings_store::get(cx).cookies_file.clone();
     let name = std::path::Path::new(&file)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Aucun".into());
+        .unwrap_or_else(|| t!("settings.none").into_owned());
     let choose = {
         let app = app.clone();
         Button::new("choose-cookies-file")
             .outline()
-            .label("Choisir…")
+            .label(t!("settings.choose_file"))
             .on_click(move |_, window, cx| {
                 let _ = app.update(cx, |app, cx| app.choose_cookies_file(window, cx));
             })
@@ -249,7 +230,7 @@ fn cookies_file_field(app: &WeakEntity<MusicApp>, cx: &App) -> Div {
             row.child(
                 Button::new("remove-cookies-file")
                     .ghost()
-                    .label("Retirer")
+                    .label(t!("settings.remove_file"))
                     .on_click(|_, _, cx| {
                         settings_store::update(cx, |s| s.cookies_file.clear());
                         cx.refresh_windows();
@@ -264,7 +245,7 @@ impl MusicApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choisir".into()),
+            prompt: Some(ts!("common.choose")),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = answer.await
@@ -282,11 +263,11 @@ impl MusicApp {
 }
 
 /// A `SPEEDS` key as the menu shows it.
-fn speed_name(key: &str) -> &'static str {
+fn speed_name(key: &str) -> SharedString {
     match key {
-        "conservative" => "Prudente",
-        "aggressive" => "Rapide",
-        _ => "Équilibrée",
+        "conservative" => ts!("settings.speed_conservative"),
+        "aggressive" => ts!("settings.speed_aggressive"),
+        _ => ts!("settings.speed_balanced"),
     }
 }
 
@@ -316,7 +297,7 @@ fn number(
     .default_value(default as f64)
 }
 
-// ---- Général ----------------------------------------------------------------
+// ---- General ----------------------------------------------------------------
 
 fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> SettingPage {
     let app_for_command = app.clone();
@@ -325,53 +306,61 @@ fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> Se
     let enabled = settings_store::get(cx).use_classifier;
     let installed = dedup::classifier_installed();
     let mut classifier = SettingGroup::new()
-        .title("Classificateur de doublons")
-        .description(
-            "Laya, un modèle qui tourne sur cet ordinateur, départage les titres proches \
-             que les règles ne savent pas classer (radio edit, remix…).",
-        )
+        .title(t!("settings.classifier"))
+        .description(t!("settings.classifier_description"))
         .item(
             SettingItem::new(
-                "Utiliser Laya",
+                t!("settings.use_laya"),
                 SettingField::render({
                     let app = app.clone();
                     move |_, _, cx| classifier_switch(&app, cx)
                 }),
             )
             .description(match (enabled, installed) {
-                (false, _) => {
-                    "Désactivé : seuls les fichiers identiques et les titres identiques \
-                     sont signalés. L'activer télécharge le modèle (≈ 840 Mo, une seule fois)."
-                }
-                (true, true) => "Activé : les titres proches sont aussi comparés par Laya.",
-                (true, false) => {
-                    "Activé, mais le modèle n'est pas encore là : il sera téléchargé \
-                     à la prochaine recherche de doublons."
-                }
+                (false, _) => ts!("settings.laya_off"),
+                (true, true) => ts!("settings.laya_on"),
+                (true, false) => ts!("settings.laya_on_missing"),
             }),
         );
     if enabled {
         classifier = classifier.item(
             SettingItem::new(
-                "Modèle Laya",
+                t!("settings.laya_model"),
                 SettingField::render(move |_, _, cx| classifier_button(&app, installed, cx)),
             )
             .description(if installed {
-                "Installé sur cet ordinateur (≈ 840 Mo)."
+                ts!("settings.laya_installed")
             } else {
-                "Pas encore téléchargé (≈ 840 Mo)."
+                ts!("settings.laya_not_downloaded")
             }),
         );
     }
-    let page = SettingPage::new("Général")
+    let page = SettingPage::new(t!("settings.general_page"))
         .icon(IconName::Settings)
         .group(library)
         .group(
             SettingGroup::new()
-                .title("Apparence")
+                .title(t!("settings.appearance"))
                 .item(
                     SettingItem::new(
-                        "Thème",
+                        t!("settings.language"),
+                        SettingField::dropdown(
+                            LANGUAGES
+                                .iter()
+                                .map(|(key, name)| ((*key).into(), (*name).into()))
+                                .collect(),
+                            |cx| settings_store::get(cx).language.clone().into(),
+                            |key: SharedString, cx| {
+                                settings_store::update(cx, |s| s.language = key.to_string())
+                            },
+                        )
+                        .default_value(defaults.language.clone()),
+                    )
+                    .description(ts!("settings.language_description")),
+                )
+                .item(
+                    SettingItem::new(
+                        t!("settings.theme"),
                         SettingField::scrollable_dropdown(
                             theme_options(cx),
                             |cx| settings_store::get(cx).theme.clone().into(),
@@ -381,10 +370,10 @@ fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> Se
                         )
                         .default_value(defaults.theme),
                     )
-                    .description("Les thèmes intégrés de gpui-kit, clairs puis sombres."),
+                    .description(ts!("settings.theme_description")),
                 )
                 .item(SettingItem::new(
-                    "Police",
+                    t!("settings.font"),
                     SettingField::scrollable_dropdown(
                         font_options(cx),
                         |cx| settings_store::get(cx).font_family.clone().into(),
@@ -395,7 +384,7 @@ fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> Se
                     .default_value(defaults.font_family),
                 ))
                 .item(SettingItem::new(
-                    "Taille du texte",
+                    t!("settings.font_size"),
                     number(
                         12.,
                         22.,
@@ -407,12 +396,9 @@ fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> Se
                 ))
                 .item(
                     SettingItem::new(
-                        "Couleur principale",
+                        t!("settings.accent"),
                         SettingField::dropdown(
-                            ACCENTS
-                                .iter()
-                                .map(|a| (a.key.into(), a.name.into()))
-                                .collect(),
+                            ACCENTS.iter().map(|a| (a.key.into(), a.name())).collect(),
                             |cx| settings_store::get(cx).accent.clone().into(),
                             |key: SharedString, cx| {
                                 settings_store::update(cx, |s| s.accent = key.to_string())
@@ -420,7 +406,7 @@ fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> Se
                         )
                         .default_value(defaults.accent),
                     )
-                    .description("Boutons principaux et éléments sélectionnés."),
+                    .description(ts!("settings.accent_description")),
                 ),
         )
         .group(classifier);
@@ -437,9 +423,9 @@ fn library_group(app: &WeakEntity<MusicApp>, mut folders: Vec<String>, cx: &App)
         folders.insert(0, current);
     }
     let app = app.clone();
-    SettingGroup::new().title("Bibliothèque").item(
+    SettingGroup::new().title(t!("settings.library")).item(
         SettingItem::new(
-            "Dossier principal",
+            t!("settings.main_folder"),
             SettingField::scrollable_dropdown(
                 folders
                     .into_iter()
@@ -460,14 +446,11 @@ fn library_group(app: &WeakEntity<MusicApp>, mut folders: Vec<String>, cx: &App)
             )
             .default_value(Settings::default().main_folder),
         )
-        .description(
-            "Le dossier de la bibliothèque pour les morceaux dans une playlist Rekordbox \
-             et les nouveaux téléchargements. Les autres morceaux vont dans unsorted/.",
-        ),
+        .description(ts!("settings.main_folder_description")),
     )
 }
 
-// ---- Ligne de commande (macOS) ------------------------------------------------
+// ---- Command line (macOS) -----------------------------------------------------
 
 /// On Windows the installer puts musiiic-cli on the PATH; without a
 /// musiiic-cli next to the app there is nothing to link.
@@ -477,26 +460,16 @@ fn command_group(app: WeakEntity<MusicApp>) -> Option<SettingGroup> {
         return None;
     }
     let description = match state {
-        CommandState::Missing => {
-            "Pour utiliser MUSIIIC depuis le terminal, Raycast ou un agent : un lien \
-             dans ~/.local/bin, sans mot de passe."
-        }
-        CommandState::Installed => {
-            "Installée dans ~/.local/bin. Tapez musiiic-cli --help dans un terminal."
-        }
-        CommandState::NotInstalledApp => {
-            "Déplacez d'abord MUSIIIC dans le dossier Applications, puis relancez-le."
-        }
-        CommandState::Taken => {
-            "~/.local/bin/musiiic-cli existe déjà et n'est pas un lien vers MUSIIIC : \
-             supprimez-le pour installer celui-ci."
-        }
+        CommandState::Missing => ts!("settings.command_missing"),
+        CommandState::Installed => ts!("settings.command_installed"),
+        CommandState::NotInstalledApp => ts!("settings.command_not_installed_app"),
+        CommandState::Taken => ts!("settings.command_taken"),
         CommandState::NotBundled => unreachable!(),
     };
     Some(
-        SettingGroup::new().title("Ligne de commande").item(
+        SettingGroup::new().title(t!("settings.command_line")).item(
             SettingItem::new(
-                "Commande musiiic-cli",
+                t!("settings.command"),
                 SettingField::render(move |_, _, _| command_button(&app, &state)),
             )
             .description(description),
@@ -508,7 +481,11 @@ fn command_button(app: &WeakEntity<MusicApp>, state: &CommandState) -> Button {
     let app = app.clone();
     let installed = *state == CommandState::Installed;
     Button::new("install-command")
-        .label(if installed { "Vérifier" } else { "Installer" })
+        .label(if installed {
+            t!("settings.command_check")
+        } else {
+            t!("settings.command_install")
+        })
         .when(!installed, |b| b.primary())
         .when(installed, |b| b.outline())
         .disabled(matches!(
@@ -542,17 +519,11 @@ impl MusicApp {
             let on_path = check.await;
             let _ = this.update_in(cx, |_, window, cx| {
                 let note = match on_path {
-                    Some(false) => Notification::warning(
-                        "~/.local/bin n'est pas dans le PATH du terminal. Ajoutez cette \
-                         ligne à ~/.zshrc, puis ouvrez un nouveau terminal :\n\
-                         export PATH=\"$HOME/.local/bin:$PATH\"",
-                    )
-                    .title("Commande musiiic-cli installée")
-                    .autohide(false),
-                    Some(true) | None => {
-                        Notification::success("Tapez musiiic-cli --help dans un nouveau terminal.")
-                            .title("Commande musiiic-cli installée")
-                    }
+                    Some(false) => Notification::warning(ts!("settings.command_not_on_path"))
+                        .title(ts!("settings.command_done"))
+                        .autohide(false),
+                    Some(true) | None => Notification::success(ts!("settings.command_ready"))
+                        .title(ts!("settings.command_done")),
                 };
                 window.push_notification(note, cx);
             });
@@ -571,7 +542,7 @@ fn current_job(app: &WeakEntity<MusicApp>, cx: &App) -> Option<JobKind> {
 fn classifier_switch(app: &WeakEntity<MusicApp>, cx: &App) -> Switch {
     let app = app.clone();
     Switch::new("use-classifier")
-        .accessibility_label("Utiliser Laya")
+        .accessibility_label(t!("settings.use_laya"))
         .checked(settings_store::get(cx).use_classifier)
         .disabled(current_job(&app, cx) == Some(JobKind::Classifier))
         .on_click(move |on: &bool, window, cx| {
@@ -590,9 +561,9 @@ fn classifier_button(app: &WeakEntity<MusicApp>, installed: bool, cx: &App) -> B
     let app = app.clone();
     Button::new("fetch-classifier")
         .label(if installed {
-            "Retélécharger"
+            t!("settings.laya_download_again")
         } else {
-            "Télécharger"
+            t!("settings.laya_download")
         })
         .when(!installed, |b| b.primary())
         .when(installed, |b| b.outline())
@@ -619,7 +590,7 @@ fn font_options(cx: &App) -> Vec<(SharedString, SharedString)> {
         names.dedup();
         names
     });
-    std::iter::once((SharedString::default(), "Police du système".into()))
+    std::iter::once((SharedString::default(), ts!("settings.font_system")))
         .chain(fonts.iter().map(|n| (n.clone().into(), n.clone().into())))
         .collect()
 }
