@@ -23,7 +23,10 @@ impl MusicApp {
     pub(super) fn settings_screen(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let app = cx.entity().downgrade();
-        let pages = [download_page(app.clone()), general_page(app, cx)];
+        // read the folders here: reading MusicApp through its entity while it
+        // renders panics ("already being updated")
+        let folders = self.library.folders();
+        let pages = [download_page(app.clone()), general_page(app, folders, cx)];
         v_flex()
             .gap_3()
             .child(
@@ -283,9 +286,9 @@ fn number(
 
 // ---- Général ----------------------------------------------------------------
 
-fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
+fn general_page(app: WeakEntity<MusicApp>, folders: Vec<String>, cx: &App) -> SettingPage {
     let app_for_command = app.clone();
-    let library = library_group(&app, cx);
+    let library = library_group(&app, folders, cx);
     let defaults = Settings::default();
     let enabled = settings_store::get(cx).use_classifier;
     let installed = dedup::classifier_installed();
@@ -396,12 +399,8 @@ fn general_page(app: WeakEntity<MusicApp>, cx: &App) -> SettingPage {
 }
 
 /// Which of the library's folders holds the songs in a playlist and the new downloads.
-fn library_group(app: &WeakEntity<MusicApp>, cx: &App) -> SettingGroup {
+fn library_group(app: &WeakEntity<MusicApp>, mut folders: Vec<String>, cx: &App) -> SettingGroup {
     let current = settings_store::get(cx).main_folder.clone();
-    let mut folders = app
-        .upgrade()
-        .map(|a| a.read(cx).library.folders())
-        .unwrap_or_default();
     if !folders.contains(&current) {
         folders.insert(0, current);
     }
