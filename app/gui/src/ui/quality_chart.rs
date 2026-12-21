@@ -1,11 +1,19 @@
 //! The quality card under the library card: how many songs fall in each bin
-//! of the measure picked above the chart (grade by default).
+//! of the measure picked above the chart (grade by default). A click on a bar
+//! lists its songs (see `bin_songs`).
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui_kit::base::Selectable as _;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::chart::BarChart;
+use gpui_kit::component::plot::scale::{Scale as _, ScaleBand};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
-use gpui_kit::{Context, Corners, Div, ParentElement as _, SharedString, Styled as _, div, px};
+use gpui_kit::{
+    Bounds, ClickEvent, Context, Corners, Div, InteractiveElement as _, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, canvas, div, px,
+};
 use music_core::audio_analysis::Report;
 use music_core::quality::Grade;
 
@@ -96,29 +104,15 @@ impl Metric {
 
     /// The chart's bars for these songs.
     fn bins<'a>(self, songs: impl Iterator<Item = &'a (Report, Grade)>) -> Vec<Bin> {
-        let Some(scale) = self.scale() else {
-            let mut counts = [0usize; Grade::ALL.len()];
-            for (_, grade) in songs {
-                counts[*grade as usize] += 1;
-            }
-            // worst to best, left to right, like the other scales
-            return Grade::ALL
-                .into_iter()
-                .zip(counts)
-                .rev()
-                .map(|(grade, count)| Bin {
-                    band: grade.as_str().into(),
-                    title: format!("{grade} · {}", meaning(grade)),
-                    count,
-                })
-                .collect();
-        };
-        let counts = histogram(songs.map(|(r, _)| (scale.value)(r)), &scale);
+        let mut counts = vec![0; self.bin_count()];
+        for (report, grade) in songs {
+            counts[self.bin(report, *grade)] += 1;
+        }
         counts
             .into_iter()
             .enumerate()
             .map(|(i, count)| {
-                let (band, title) = scale.names(i);
+                let (band, title) = self.names(i);
                 Bin {
                     band: band.into(),
                     title,
@@ -127,9 +121,62 @@ impl Metric {
             })
             .collect()
     }
+
+    fn bin_count(self) -> usize {
+        self.scale()
+            .map_or(Grade::ALL.len(), |scale| scale.edges.len() + 1)
+    }
+
+    /// The bar a song falls in.
+    pub(super) fn bin(self, report: &Report, grade: Grade) -> usize {
+        match self.scale() {
+            // worst to best, left to right, like the other scales
+            None => Grade::ALL.len() - 1 - grade as usize,
+            Some(scale) => scale.bin((scale.value)(report)),
+        }
+    }
+
+    /// Bar `i`'s axis label and its tooltip title.
+    pub(super) fn names(self, i: usize) -> (String, String) {
+        match self.scale() {
+            None => {
+                let grade = Grade::ALL[Grade::ALL.len() - 1 - i];
+                (
+                    grade.as_str().into(),
+                    format!("{grade} · {}", meaning(grade)),
+                )
+            }
+            Some(scale) => scale.names(i),
+        }
+    }
+
+    /// The song's measure, with its unit; `None` for the grade, shown apart.
+    pub(super) fn value_text(self, report: &Report) -> Option<String> {
+        let scale = self.scale()?;
+        Some(format!("{} {}", num((scale.value)(report)), scale.unit))
+    }
+
+    /// What songs of the same bar are ordered by.
+    pub(super) fn sort_key(self, report: &Report) -> f64 {
+        self.scale().map_or(0., |scale| (scale.value)(report))
+    }
 }
 
 impl Scale {
+    /// The bin `v` falls in.
+    fn bin(&self, v: f64) -> usize {
+        self.edges
+            .iter()
+            .take_while(|&&edge| {
+                if self.right_closed {
+                    v > edge
+                } else {
+                    v >= edge
+                }
+            })
+            .count()
+    }
+
     /// Bin `i`'s axis label and its tooltip title.
     fn names(&self, i: usize) -> (String, String) {
         let e = self.edges;
@@ -161,34 +208,32 @@ impl Scale {
     }
 }
 
-/// How many values fall in each of the scale's `edges.len() + 1` bins.
-fn histogram(values: impl Iterator<Item = f64>, scale: &Scale) -> Vec<usize> {
-    let mut counts = vec![0; scale.edges.len() + 1];
-    for v in values {
-        let bin = scale
-            .edges
-            .iter()
-            .take_while(|&&edge| {
-                if scale.right_closed {
-                    v > edge
-                } else {
-                    v >= edge
-                }
-            })
-            .count();
-        counts[bin] += 1;
-    }
-    counts
-}
-
 /// A number the French way: comma decimal, true minus sign.
-fn num(x: f64) -> String {
+pub(super) fn num(x: f64) -> String {
     let s = if x.fract() == 0. {
         format!("{x:.0}")
     } else {
         format!("{x:.1}")
     };
     s.replace('.', ",").replace('-', "−")
+}
+
+/// The bars' layout: set on the chart, and used again to find the clicked bar.
+const MAX_BAR_WIDTH: f32 = 30.;
+const PADDING_INNER: f32 = 0.4;
+const PADDING_OUTER: f32 = 0.2;
+
+/// The bar under `x`, across a chart `width` wide: the nearest one, as the
+/// chart's own tooltip picks it.
+fn bar_at(bars: usize, x: f32, width: f32) -> Option<usize> {
+    if bars == 0 || !(0. ..=width).contains(&x) {
+        return None;
+    }
+    let scale = ScaleBand::new(0..bars, [0., width])
+        .max_band_width(MAX_BAR_WIDTH)
+        .padding_inner(PADDING_INNER)
+        .padding_outer(PADDING_OUTER);
+    Some(scale.nearest_index(x))
 }
 
 /// One bar of the chart.
@@ -236,6 +281,9 @@ impl MusicApp {
                     cx.notify();
                 }
             }));
+        let bars = bins.len();
+        let bounds = Rc::new(Cell::new(Bounds::default()));
+        let chart_bounds = bounds.clone();
         let theme = cx.theme();
         let bar = theme.primary;
         card(cx)
@@ -261,30 +309,56 @@ impl MusicApp {
                     .child(picker),
             )
             .child(
-                div().flex_1().min_h_0().w_full().child(
-                    BarChart::new(bins)
-                        .band(|b: &Bin| b.band.clone())
-                        .value(|b: &Bin| b.count as f64)
-                        .fill(move |_, _, _, _| bar)
-                        .corner_radii(Corners {
-                            top_left: px(4.),
-                            top_right: px(4.),
-                            bottom_left: px(0.),
-                            bottom_right: px(0.),
-                        })
-                        .label(|b: &Bin| match b.count {
-                            0 => String::new(),
-                            n => n.to_string(),
-                        })
-                        .name("Morceaux")
-                        .tooltip_title(|b: &Bin| b.title.clone().into())
-                        .tooltip_value(|_, n| format!("{n:.0}").into())
-                        .appear_key(metric)
-                        .accessibility_label(format!(
-                            "Morceaux par {} : {summary}",
-                            metric.label()
-                        )),
-                ),
+                div()
+                    .id("quality-chart")
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .cursor_pointer()
+                    // where the chart is, for the click below
+                    .child(
+                        canvas(move |b, _, _| chart_bounds.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .on_click(cx.listener(move |app, e: &ClickEvent, window, cx| {
+                        let Some(position) = e.mouse_position() else {
+                            return;
+                        };
+                        let b = bounds.get();
+                        let x = (position.x - b.origin.x).as_f32();
+                        if let Some(i) = bar_at(bars, x, b.size.width.as_f32()) {
+                            app.show_bin(i, window, cx);
+                        }
+                    }))
+                    .child(
+                        BarChart::new(bins)
+                            .band(|b: &Bin| b.band.clone())
+                            .value(|b: &Bin| b.count as f64)
+                            .fill(move |_, _, _, _| bar)
+                            .max_band_width(px(MAX_BAR_WIDTH))
+                            .padding_inner(PADDING_INNER)
+                            .padding_outer(PADDING_OUTER)
+                            .corner_radii(Corners {
+                                top_left: px(4.),
+                                top_right: px(4.),
+                                bottom_left: px(0.),
+                                bottom_right: px(0.),
+                            })
+                            .label(|b: &Bin| match b.count {
+                                0 => String::new(),
+                                n => n.to_string(),
+                            })
+                            .name("Morceaux")
+                            .tooltip_title(|b: &Bin| b.title.clone().into())
+                            .tooltip_value(|_, n| format!("{n:.0}").into())
+                            .appear_key(metric)
+                            .accessibility_label(format!(
+                                "Morceaux par {} : {summary}",
+                                metric.label()
+                            )),
+                    ),
             )
     }
 }
@@ -294,7 +368,12 @@ mod tests {
     use super::*;
 
     fn counts(metric: Metric, values: &[f64]) -> Vec<usize> {
-        histogram(values.iter().copied(), &metric.scale().unwrap())
+        let scale = metric.scale().unwrap();
+        let mut counts = vec![0; metric.bin_count()];
+        for &v in values {
+            counts[scale.bin(v)] += 1;
+        }
+        counts
     }
 
     #[test]
@@ -346,5 +425,40 @@ mod tests {
         assert_eq!(bands, ["F", "E", "D", "C", "B", "A"]);
         assert_eq!(got[3], ("C".into(), 1));
         assert_eq!(got[5], ("A".into(), 1));
+    }
+
+    #[test]
+    fn a_click_finds_the_bar_under_it() {
+        // 6 bars across 600 px: each owns a 100 px column
+        assert_eq!(bar_at(6, 10., 600.), Some(0));
+        assert_eq!(bar_at(6, 250., 600.), Some(2));
+        assert_eq!(bar_at(6, 599., 600.), Some(5));
+        assert_eq!(bar_at(6, -1., 600.), None);
+        assert_eq!(bar_at(0, 10., 600.), None);
+    }
+
+    #[test]
+    fn a_song_falls_in_the_bar_that_counts_it() {
+        let report = Report {
+            version: 1,
+            codec: String::new(),
+            sample_rate: 44_100,
+            channels: 2,
+            duration_s: 1.,
+            bitrate_kbps: 320,
+            missing_s: 0.,
+            bad_packets: 0,
+            integrated_lufs: -9.,
+            lra: 5.,
+            true_peak_dbtp: 0.5,
+            cutoff_hz: 16_500,
+        };
+        for metric in Metric::ALL {
+            let bins = metric.bins([(report.clone(), Grade::B)].iter());
+            let counted = bins.iter().position(|b| b.count == 1).unwrap();
+            assert_eq!(metric.bin(&report, Grade::B), counted, "{metric:?}");
+        }
+        assert_eq!(Metric::Grade.bin(&report, Grade::B), 4);
+        assert_eq!(Metric::TruePeak.value_text(&report).unwrap(), "0,5 dBTP");
     }
 }
