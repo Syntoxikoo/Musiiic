@@ -76,7 +76,7 @@ begin
   Result := Pos(';' + Uppercase(Dir) + ';', ';' + Uppercase(Path) + ';') = 0;
 end;
 
-{ The uninstaller takes {app} back off the user's PATH. }
+// The uninstaller takes {app} back off the user's PATH.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Path, Dir: string;
