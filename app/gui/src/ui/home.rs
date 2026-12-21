@@ -15,7 +15,7 @@ use gpui_kit::{
 use music_core::jobs::{self, JobKind};
 use music_core::library::Stats;
 
-use super::{MusicApp, Screen, card, format_size};
+use super::{MusicApp, Screen, Target, card, format_size};
 
 impl MusicApp {
     pub(super) fn home(&self, cx: &mut Context<Self>) -> Div {
@@ -33,28 +33,42 @@ impl MusicApp {
                     .gap_3()
                     .w(px(320.))
                     .child(
-                        Button::new("go-download")
-                            .primary()
-                            .label("Télécharger de la musique")
-                            .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Download, cx))),
+                        self.tour_target(
+                            Target::GoDownload,
+                            Button::new("go-download")
+                                .primary()
+                                .label("Télécharger de la musique")
+                                .on_click(
+                                    cx.listener(|app, _, _, cx| app.go(Screen::Download, cx)),
+                                ),
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("dedup")
-                            .label("Nettoyer les doublons")
-                            .loading(running(JobKind::Dedup))
-                            .disabled(busy)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.start(jobs::Task::FindDuplicates, window, cx)
-                            })),
+                        self.tour_target(
+                            Target::Dedup,
+                            Button::new("dedup")
+                                .label("Nettoyer les doublons")
+                                .loading(running(JobKind::Dedup))
+                                .disabled(busy)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.start(jobs::Task::FindDuplicates, window, cx)
+                                })),
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("sort")
-                            .label("Mettre à jour les dossiers")
-                            .loading(running(JobKind::Sort))
-                            .disabled(busy)
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.start(jobs::Task::Sort { apply: false }, window, cx)
-                            })),
+                        self.tour_target(
+                            Target::Sort,
+                            Button::new("sort")
+                                .label("Mettre à jour les dossiers")
+                                .loading(running(JobKind::Sort))
+                                .disabled(busy)
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    app.start(jobs::Task::Sort { apply: false }, window, cx)
+                                })),
+                            cx,
+                        ),
                     )
                     .child(grade),
             )
@@ -137,7 +151,7 @@ impl MusicApp {
         let grading = self.job.as_ref().filter(|j| j.kind() == JobKind::Grade);
         let Some(job) = grading else {
             let app = cx.entity().downgrade();
-            return DropdownButton::new("grade")
+            let grade = DropdownButton::new("grade")
                 .button(
                     Button::new("grade-new")
                         .flex_1()
@@ -157,7 +171,9 @@ impl MusicApp {
                         },
                     ))
                 })
-                .disabled(self.job.is_some())
+                .disabled(self.job.is_some());
+            return self
+                .tour_target(Target::Grade, grade, cx)
                 .into_any_element();
         };
         // The songs being analysed finish first; the next run picks up the rest.
