@@ -5,14 +5,17 @@
 //! it reads and changes the song lists and settings through [`library`] and
 //! [`settings`]. Nothing here depends on GPUI.
 
+pub mod audio_analysis;
 pub mod command_line;
 pub mod dedup;
 pub mod jobs;
 pub mod library;
+pub mod quality;
 pub mod settings;
 
 mod download;
 mod rekordbox;
+mod tags;
 mod titles;
 mod tools;
 

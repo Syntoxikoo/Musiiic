@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::dedup::{self, DuplicatePair};
+use crate::audio_analysis::Report;
 use crate::library::Library;
+use crate::quality::{self, Grade};
 use crate::settings::Settings;
 use crate::{download, rekordbox};
 
@@ -36,6 +38,12 @@ pub enum Event {
         total: usize,
     },
     Duplicate(DuplicatePair),
+    /// A song's grade, new or read back from its tags.
+    Graded {
+        file: PathBuf,
+        grade: Grade,
+        report: Report,
+    },
     Info {
         message: String,
     },
@@ -59,6 +67,7 @@ pub enum JobKind {
     Dedup,
     Sort,
     Classifier,
+    Grade,
 }
 
 /// What a job should do.
@@ -75,6 +84,10 @@ pub enum Task {
     },
     /// Download the Laya model (when it is turned on in the settings).
     FetchClassifier,
+    /// Grade the audio quality of every song; with `force`, analyse again songs already graded.
+    GradeLibrary {
+        force: bool,
+    },
 }
 
 impl Task {
@@ -84,6 +97,7 @@ impl Task {
             Task::FindDuplicates | Task::CleanDuplicates(_) => JobKind::Dedup,
             Task::Sort { .. } => JobKind::Sort,
             Task::FetchClassifier => JobKind::Classifier,
+            Task::GradeLibrary { .. } => JobKind::Grade,
         }
     }
 }
@@ -111,8 +125,9 @@ impl Emitter {
     }
 }
 
-/// Asks a running job to stop. Only the download listens: it ends after the
-/// song it is on, which stays in the list, so a later download resumes there.
+/// Asks a running job to stop. The download ends after the song it is on, which
+/// stays in the list, so a later download resumes there; the grading ends after
+/// the songs under way. The other jobs don't listen.
 #[derive(Debug, Clone, Default)]
 pub struct Stop(Arc<AtomicBool>);
 
@@ -157,6 +172,7 @@ pub fn run(task: Task, lib: Library, settings: Settings) -> (async_channel::Rece
             Task::CleanDuplicates(files) => dedup::move_to_duplicates(&lib, &files, &out),
             Task::Sort { apply } => sort(&lib, apply, &out),
             Task::FetchClassifier => dedup::fetch_classifier(&out),
+            Task::GradeLibrary { force } => quality::grade_library(&lib, force, &job_stop, &out),
         };
         let _ = tx.send_blocking(Msg::Finished(result.map_err(|e| format!("{e:#}"))));
     });

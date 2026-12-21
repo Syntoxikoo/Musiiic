@@ -1,9 +1,16 @@
-//! The Home screen: the job buttons and the library card.
+//! The Home screen: the job buttons and the library card. Once songs are
+//! graded, the card gets compact and the quality chart goes under it.
+//!
+//! The quality button grades only songs without a stored analysis; its menu
+//! analyses every song again.
 
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::chart::PieChart;
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
-use gpui_kit::{App, Context, Div, Hsla, ParentElement as _, Styled as _, div, prelude::*, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, Hsla, ParentElement as _, Styled as _, div, prelude::*, px,
+};
 use music_core::jobs::{self, JobKind};
 use music_core::library::Stats;
 
@@ -13,11 +20,9 @@ impl MusicApp {
     pub(super) fn home(&self, cx: &mut Context<Self>) -> Div {
         let busy = self.job.is_some();
         let running = |kind| self.job.as_ref().is_some_and(|j| j.kind() == kind);
-        let theme = cx.theme();
-        let stats = &self.stats;
-        let (sorted_color, unsorted_color) = donut_colors(cx);
+        let grade = self.grade_buttons(cx);
 
-        // Two full-height columns: the buttons centred vertically, the stats card
+        // Two full-height columns: the buttons centred vertically, the cards
         h_flex()
             .items_stretch()
             .gap_4()
@@ -49,56 +54,132 @@ impl MusicApp {
                             .on_click(cx.listener(|app, _, window, cx| {
                                 app.start(jobs::Task::Sort { apply: false }, window, cx)
                             })),
-                    ),
+                    )
+                    .child(grade),
             )
             .child(
-                card(cx)
+                v_flex()
                     .flex_1()
-                    .items_center()
-                    .justify_center()
                     .gap_4()
-                    .child(
-                        v_flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(theme.muted_foreground)
-                                    .child("MUSIQUE"),
-                            )
-                            .child(div().text_xl().child(format_size(stats.bytes))),
-                    )
-                    .child(library_donut(stats, cx))
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .gap_2()
-                            .child(series_line(
-                                "Dans une playlist (in-play/)",
-                                stats.in_playlists,
-                                sorted_color,
-                                theme.muted_foreground,
-                            ))
-                            .child(series_line(
-                                "Non triés (unsorted/)",
-                                stats.unsorted,
-                                unsorted_color,
-                                theme.muted_foreground,
-                            ))
-                            .child(div().h(px(1.)).my_1().bg(theme.border))
-                            .child(stat_line(
-                                "À télécharger",
-                                self.to_download.len(),
-                                theme.muted_foreground,
-                            ))
-                            .child(stat_line(
-                                "Échecs",
-                                self.failed.len(),
-                                theme.muted_foreground,
-                            )),
-                    ),
+                    .child(self.library_card(cx))
+                    .when(!self.analyses.is_empty(), |col| {
+                        col.child(self.quality_card(cx))
+                    }),
             )
+    }
+
+    /// Size, sorted share and list counts. Compact (donut beside the
+    /// numbers) when the quality card shares the column.
+    fn library_card(&self, cx: &App) -> Div {
+        let theme = cx.theme();
+        let stats = &self.stats;
+        let (sorted_color, unsorted_color) = donut_colors(cx);
+        let compact = !self.analyses.is_empty();
+        let heading = v_flex()
+            .when(!compact, |d| d.items_center())
+            .gap_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child("MUSIQUE"),
+            )
+            .child(div().text_xl().child(format_size(stats.bytes)));
+        let lines = v_flex()
+            .w_full()
+            .gap_2()
+            .child(series_line(
+                "Dans une playlist (in-play/)",
+                stats.in_playlists,
+                sorted_color,
+                theme.muted_foreground,
+            ))
+            .child(series_line(
+                "Non triés (unsorted/)",
+                stats.unsorted,
+                unsorted_color,
+                theme.muted_foreground,
+            ))
+            .child(div().h(px(1.)).my_1().bg(theme.border))
+            .child(stat_line(
+                "À télécharger",
+                self.to_download.len(),
+                theme.muted_foreground,
+            ))
+            .child(stat_line(
+                "Échecs",
+                self.failed.len(),
+                theme.muted_foreground,
+            ));
+        if compact {
+            card(cx).child(
+                h_flex()
+                    .gap_5()
+                    .child(library_donut(stats, 150., cx))
+                    .child(v_flex().flex_1().gap_3().child(heading).child(lines)),
+            )
+        } else {
+            card(cx)
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_4()
+                .child(heading)
+                .child(library_donut(stats, 220., cx))
+                .child(lines)
+        }
+    }
+
+    /// Grade the new songs, or everything again from the menu; a stop button
+    /// beside it while the grading runs.
+    fn grade_buttons(&self, cx: &mut Context<Self>) -> AnyElement {
+        let grading = self.job.as_ref().filter(|j| j.kind() == JobKind::Grade);
+        let Some(job) = grading else {
+            let app = cx.entity().downgrade();
+            return DropdownButton::new("grade")
+                .button(
+                    Button::new("grade-new")
+                        .flex_1()
+                        .label("Analyser la qualité audio")
+                        .on_click(cx.listener(|app, _, window, cx| {
+                            app.start(jobs::Task::GradeLibrary { force: false }, window, cx)
+                        })),
+                )
+                .menu_accessibility_label("Autres analyses")
+                .dropdown_menu(move |menu, _, _| {
+                    let app = app.clone();
+                    menu.item(PopupMenuItem::new("Tout réanalyser (plus lent)").on_click(
+                        move |_, window, cx| {
+                            let _ = app.update(cx, |app, cx| {
+                                app.start(jobs::Task::GradeLibrary { force: true }, window, cx)
+                            });
+                        },
+                    ))
+                })
+                .disabled(self.job.is_some())
+                .into_any_element();
+        };
+        // The songs being analysed finish first; the next run picks up the rest.
+        h_flex()
+            .gap_3()
+            .child(
+                Button::new("grade-running")
+                    .flex_1()
+                    .label("Analyser la qualité audio")
+                    .loading(true),
+            )
+            .child(
+                Button::new("grade-stop")
+                    .danger()
+                    .label(if job.stopping {
+                        "Arrêt…"
+                    } else {
+                        "Arrêter"
+                    })
+                    .disabled(job.stopping)
+                    .on_click(cx.listener(|app, _, _, cx| app.stop(cx))),
+            )
+            .into_any_element()
     }
 }
 
@@ -127,7 +208,7 @@ fn percent(part: usize, total: usize) -> usize {
 }
 
 /// in-play/ against unsorted/, with the sorted share in the hole.
-fn library_donut(stats: &Stats, cx: &App) -> Div {
+fn library_donut(stats: &Stats, diameter: f32, cx: &App) -> Div {
     let theme = cx.theme();
     let total = stats.in_playlists + stats.unsorted;
     let (sorted_color, unsorted_color) = donut_colors(cx);
@@ -150,7 +231,7 @@ fn library_donut(stats: &Stats, cx: &App) -> Div {
     };
     div()
         .relative()
-        .size(px(220.))
+        .size(px(diameter))
         // The centre text sits under the chart, so the slices keep the hover
         .child(
             v_flex()
@@ -158,7 +239,11 @@ fn library_donut(stats: &Stats, cx: &App) -> Div {
                 .inset_0()
                 .items_center()
                 .justify_center()
-                .child(div().text_3xl().child(centre))
+                .child(if diameter < 200. {
+                    div().text_2xl().child(centre)
+                } else {
+                    div().text_3xl().child(centre)
+                })
                 .child(
                     div()
                         .text_sm()
@@ -171,7 +256,7 @@ fn library_donut(stats: &Stats, cx: &App) -> Div {
                 PieChart::new(slices)
                     .value(|s: &Slice| s.count as f32)
                     .color(|s: &Slice| s.color)
-                    .outer_radius(100.)
+                    .outer_radius(diameter / 2. - 10.)
                     .inner_radius_ratio(0.68)
                     .pad_angle(0.02)
                     .tooltip_name(|s: &Slice| s.name.into())

@@ -74,6 +74,12 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// Noter la qualité audio de chaque morceau (note et mesures écrites dans ses étiquettes)
+    Grade {
+        /// Analyser aussi les morceaux déjà notés
+        #[arg(long)]
+        force: bool,
+    },
     /// Bibliothèque, listes, outils installés
     Status,
     /// Afficher ou changer le dossier de la bibliothèque
@@ -220,6 +226,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             if !apply && outcome.can_apply && !json {
                 println!("→ musiiic-cli sort --apply pour appliquer (fermez Rekordbox avant)");
             }
+        }
+        Command::Grade { force } => {
+            job::run(Task::GradeLibrary { force }, &lib, Settings::load(), json)?;
         }
         Command::Status => status(&lib, json),
         Command::SetLibrary { path } => {

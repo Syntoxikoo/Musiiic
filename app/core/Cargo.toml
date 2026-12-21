@@ -20,9 +20,13 @@ sysinfo = { version = "0.40.5", default-features = false, features = ["system"] 
 tokio = { version = "1.54.2", features = ["macros", "rt", "time"] }
 unicode-normalization = "0.1.26"
 yt-dlp = "2.11.1"
+symphonia = { version = "0.6.1", features = ["all"] }
+
 # Not used directly: yt-dlp depends on it, and "static" builds liblzma into the
 # binary so nobody has to install it
 xz2 = { version = "0.1", features = ["static"] }
+ebur128 = "0.1.11"
+realfft = "3.5.1"
 
 # Apple's BLAS: much faster Laya inference on macOS, nothing to install
 [target.'cfg(target_os = "macos")'.dependencies]

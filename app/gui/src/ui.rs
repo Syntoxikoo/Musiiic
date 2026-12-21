@@ -8,9 +8,13 @@ mod dedup_review;
 mod download;
 mod home;
 mod job_toast;
+mod quality_chart;
 mod settings_page;
 mod settings_store;
 mod theme;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
 
 use gpui_kit::base::StyledExt;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -23,9 +27,11 @@ use gpui_kit::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, PathPromptOptions, Render,
     Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
+use music_core::audio_analysis::Report;
 use music_core::dedup::DuplicatePair;
 use music_core::jobs::{self, Event, JobKind, Msg};
 use music_core::library::{Library, List, Stats};
+use music_core::quality::{self, Grade};
 
 /// Load the settings and apply their look. After `gpui_kit::init`.
 pub fn init(cx: &mut App) {
@@ -79,6 +85,14 @@ pub struct MusicApp {
     job: Option<Job>,
     /// Pairs reported by the running duplicate scan
     found: Vec<DuplicatePair>,
+    /// The report and grade stored in each song's tags, for the songs
+    /// analysed so far
+    analyses: HashMap<PathBuf, (Report, Grade)>,
+    /// Reading them again; dropped when a job starts, since a job's own
+    /// events are newer than what it would find
+    analyses_scan: Option<Task<()>>,
+    /// What the quality chart counts
+    metric: quality_chart::Metric,
     /// Light or dark with the system, while no theme is chosen
     _appearance: Subscription,
 }
@@ -94,6 +108,9 @@ impl MusicApp {
             failed: vec![],
             job: None,
             found: vec![],
+            analyses: HashMap::new(),
+            analyses_scan: None,
+            metric: quality_chart::Metric::Grade,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 if settings_store::get(cx).theme.is_empty() {
                     Theme::sync_system_appearance(Some(window), cx);
@@ -101,6 +118,7 @@ impl MusicApp {
             }),
         };
         app.reload();
+        app.scan_analyses(cx);
         if !errors.is_empty() {
             // the window's toast layer exists once this view is in place
             cx.defer_in(window, move |_, window, cx| {
@@ -119,6 +137,22 @@ impl MusicApp {
         self.stats = self.library.stats();
     }
 
+    /// Read every song's report and grade from its tags, in the background:
+    /// songs were added, moved or graded.
+    fn scan_analyses(&mut self, cx: &mut Context<Self>) {
+        let library = self.library.clone();
+        self.analyses_scan = Some(cx.spawn(async move |this, cx| {
+            let analyses = cx
+                .background_spawn(async move { quality::library_reports(&library) })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.analyses = analyses;
+                app.analyses_scan = None;
+                cx.notify();
+            });
+        }));
+    }
+
     // ---- jobs -------------------------------------------------------------
 
     fn start(&mut self, task: jobs::Task, window: &mut Window, cx: &mut Context<Self>) {
@@ -127,6 +161,7 @@ impl MusicApp {
         }
         window.remove_notification::<SortToast>(cx);
         self.found.clear();
+        self.analyses_scan = None;
         let title = match &task {
             jobs::Task::Download => "Téléchargement",
             jobs::Task::FindDuplicates => "Recherche des doublons",
@@ -134,6 +169,7 @@ impl MusicApp {
             jobs::Task::Sort { apply: false } => "Analyse des playlists Rekordbox",
             jobs::Task::Sort { apply: true } => "Mise à jour des dossiers",
             jobs::Task::FetchClassifier => "Classificateur Laya",
+            jobs::Task::GradeLibrary { .. } => "Analyse de la qualité audio",
         };
 
         let settings = settings_store::get(cx).clone();
@@ -168,7 +204,7 @@ impl MusicApp {
         cx.notify();
     }
 
-    /// Ask the running job to stop (only the download listens).
+    /// Ask the running job to stop (the download and the grading listen).
     fn stop(&mut self, cx: &mut Context<Self>) {
         if let Some(job) = self.job.as_mut() {
             job.stop.stop();
@@ -184,6 +220,7 @@ impl MusicApp {
                 let job = self.job.take();
                 window.remove_notification::<JobToast>(cx);
                 self.reload();
+                self.scan_analyses(cx);
                 match (result, job) {
                     (Err(e), _) => window.push_notification(
                         Notification::error(e).title("Erreur").autohide(false),
@@ -233,6 +270,15 @@ impl MusicApp {
                 job.can_apply = can_apply;
             }
             Event::Duplicate(_) => unreachable!("handled above"),
+            Event::Graded {
+                file,
+                grade,
+                report,
+            } => {
+                let name = file.file_name().unwrap_or_default().to_string_lossy();
+                job.line = format!("{grade} · {name}");
+                self.analyses.insert(file, (report, grade));
+            }
         }
     }
 
@@ -351,6 +397,8 @@ impl MusicApp {
                     let (library, errors) = Library::open(path);
                     app.library = library;
                     app.reload();
+                    app.analyses.clear();
+                    app.scan_analyses(cx);
                     for e in errors {
                         window.push_notification(Notification::error(e), cx);
                     }

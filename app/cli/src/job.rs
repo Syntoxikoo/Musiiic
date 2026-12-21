@@ -98,6 +98,17 @@ impl<'a> Printer<'a> {
                 "",
                 self.relative(&pair.remove.path),
             ),
+            Event::Graded {
+                file,
+                grade,
+                report,
+            } => format!(
+                "{grade}  {:>5.1} kHz  {:>4} kb/s  {:>5.1} LUFS  {}",
+                report.cutoff_hz as f64 / 1000.0,
+                report.bitrate_kbps,
+                report.integrated_lufs,
+                self.relative(file),
+            ),
             Event::Info { message } => message.clone(),
             Event::Done { summary, .. } => summary.clone(),
             Event::Start { .. } | Event::TrackProgress { .. } | Event::Progress { .. } => {
@@ -164,6 +175,11 @@ fn to_json(event: &Event) -> Option<Value> {
                 "remove": song_json(&pair.remove),
             })
         }
+        Event::Graded {
+            file,
+            grade,
+            report,
+        } => json!({"event": "graded", "file": file, "grade": grade, "report": report}),
         Event::Info { message } => json!({"event": "info", "message": message}),
         Event::Done { summary, can_apply } => {
             json!({"event": "done", "summary": summary, "can_apply": can_apply})
