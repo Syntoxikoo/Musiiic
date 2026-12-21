@@ -2,7 +2,8 @@
 //!
 //! - exact: the same audio, whatever the filename and tags. Compared by
 //!   decoding to PCM with ffmpeg and hashing it; only files of the same length
-//!   (±1 s) are decoded.
+//!   (±1 s) are decoded, and only those whose first seconds match are decoded
+//!   in full.
 //! - same title: cleaned-up titles match (regex) and lengths are within 2 s.
 //! - Laya (if turned on in the settings): titles that share most of their
 //!   words and lengths within 2 s, which the Laya model judges to be the same
@@ -13,7 +14,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use rayon::prelude::*;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -23,6 +26,8 @@ use crate::titles::{song_key, word_overlap};
 use crate::tools;
 
 const SAME_LENGTH_S: f64 = 2.0;
+/// Seconds decoded from every candidate: only files that start the same are decoded in full.
+const OPENING_S: u32 = 15;
 /// Titles sharing at least this share of words go to Laya.
 const LAYA_MIN_OVERLAP: f32 = 0.5;
 /// The Laya answer that makes two files a likely duplicate.
@@ -60,31 +65,38 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
     let files = lib.audio_files();
     out.info(format!("{} morceaux à analyser", files.len()));
     let lengths: HashMap<PathBuf, f64> = files
-        .iter()
+        .par_iter()
         .map(|p| (p.clone(), library::duration(p)))
         .collect();
 
     // 1. exact duplicates
     let candidates: Vec<&PathBuf> = same_length_groups(&lengths).into_iter().flatten().collect();
-    let mut by_hash: HashMap<[u8; 32], Vec<PathBuf>> = HashMap::new();
+    let mut by_hash: HashMap<[u8; 32], Vec<&PathBuf>> = HashMap::new();
     if !candidates.is_empty() {
         let ffmpeg = tools::ensure_blocking(out)?.ffmpeg;
         out.info(format!(
             "Comparaison du son de {} fichiers de même durée…",
             candidates.len()
         ));
-        for (i, path) in candidates.iter().enumerate() {
-            out.emit(Event::Progress {
-                done: i + 1,
-                total: candidates.len(),
-            });
-            match audio_hash(&ffmpeg, path) {
-                Ok(hash) => by_hash.entry(hash).or_default().push((*path).clone()),
-                Err(e) => out.info(format!("{} : illisible ({e})", file_name(path))),
-            }
+        let mut same_start: Vec<&PathBuf> = hash_all(&ffmpeg, &candidates, Some(OPENING_S), out)
+            .into_values()
+            .filter(|g| g.len() > 1)
+            .flatten()
+            .collect();
+        same_start.sort();
+        if !same_start.is_empty() {
+            out.info(format!(
+                "{} fichiers commencent pareil : comparaison complète…",
+                same_start.len()
+            ));
+            by_hash = hash_all(&ffmpeg, &same_start, None, out);
         }
     }
-    let mut exact: Vec<Vec<PathBuf>> = by_hash.into_values().filter(|g| g.len() > 1).collect();
+    let mut exact: Vec<Vec<PathBuf>> = by_hash
+        .into_values()
+        .filter(|g| g.len() > 1)
+        .map(|g| g.into_iter().cloned().collect())
+        .collect();
     exact.sort();
     let in_exact: HashSet<&PathBuf> = exact.iter().flatten().collect();
 
@@ -183,11 +195,45 @@ pub fn move_to_duplicates(lib: &Library, files: &[PathBuf], out: &Emitter) -> an
     Ok(())
 }
 
-/// Hash of the decoded audio (mono, 16 kHz, 16-bit), ignoring tags.
-fn audio_hash(ffmpeg: &Path, path: &Path) -> anyhow::Result<[u8; 32]> {
-    let output = tools::command(ffmpeg)
-        .args(["-v", "error", "-i"])
-        .arg(path)
+/// The files grouped by [`audio_hash`], one ffmpeg per core. Files that can't
+/// be decoded are reported and left out.
+fn hash_all<'a>(
+    ffmpeg: &Path,
+    paths: &[&'a PathBuf],
+    seconds: Option<u32>,
+    out: &Emitter,
+) -> HashMap<[u8; 32], Vec<&'a PathBuf>> {
+    let done = AtomicUsize::new(0);
+    let hashes: Vec<_> = paths
+        .par_iter()
+        .map(|path| {
+            let hash = audio_hash(ffmpeg, path, seconds);
+            out.emit(Event::Progress {
+                done: done.fetch_add(1, Ordering::Relaxed) + 1,
+                total: paths.len(),
+            });
+            hash
+        })
+        .collect();
+    let mut groups: HashMap<[u8; 32], Vec<&PathBuf>> = HashMap::new();
+    for (path, hash) in paths.iter().zip(hashes) {
+        match hash {
+            Ok(hash) => groups.entry(hash).or_default().push(path),
+            Err(e) => out.info(format!("{} : illisible ({e})", file_name(path))),
+        }
+    }
+    groups
+}
+
+/// Hash of the decoded audio (mono, 16 kHz, 16-bit), ignoring tags; with
+/// `seconds`, of its start only.
+fn audio_hash(ffmpeg: &Path, path: &Path, seconds: Option<u32>) -> anyhow::Result<[u8; 32]> {
+    let mut command = tools::command(ffmpeg);
+    command.args(["-v", "error", "-i"]).arg(path);
+    if let Some(seconds) = seconds {
+        command.args(["-t", &seconds.to_string()]);
+    }
+    let output = command
         .args(["-ac", "1", "-ar", "16000", "-f", "s16le", "-"])
         .output()?;
     if !output.status.success() {

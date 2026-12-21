@@ -1,5 +1,5 @@
 //! The Paramètres screen, built with gpui-kit's Settings: a Téléchargement
-//! page (search filters, file format) and a Général page (the library's main
+//! page (search filters, file format, speed) and a Général page (the library's main
 //! folder, theme, font, main colour, the optional Laya classifier, the
 //! musiiic-cli command on macOS).
 
@@ -17,7 +17,7 @@ use super::theme::{ACCENTS, theme_options};
 use super::*;
 use music_core::command_line::{self, State as CommandState};
 use music_core::dedup;
-use music_core::settings::{BROWSERS, CODECS, QUALITIES, Settings};
+use music_core::settings::{BROWSERS, CODECS, QUALITIES, SPEEDS, Settings};
 
 impl MusicApp {
     pub(super) fn settings_screen(&self, cx: &mut Context<Self>) -> Div {
@@ -157,6 +157,29 @@ fn download_page(app: WeakEntity<MusicApp>) -> SettingPage {
                 ),
         )
         .group(
+            SettingGroup::new().title("Connexion").item(
+                SettingItem::new(
+                    "Vitesse",
+                    SettingField::dropdown(
+                        SPEEDS
+                            .iter()
+                            .map(|s| (s.to_string().into(), speed_name(s).into()))
+                            .collect(),
+                        |cx| settings_store::get(cx).speed.clone().into(),
+                        |speed: SharedString, cx| {
+                            settings_store::update(cx, |s| s.speed = speed.to_string())
+                        },
+                    )
+                    .default_value(defaults.speed),
+                )
+                .description(
+                    "Prudente : 2 morceaux à la fois, pour une connexion lente (< 50 Mb/s). \
+                     Équilibrée : 3. Rapide : 4, pour la fibre (> 500 Mb/s). Plus rapide, \
+                     YouTube risque de demander de prouver que vous n'êtes pas un robot.",
+                ),
+            ),
+        )
+        .group(
             SettingGroup::new()
                 .title("Compte")
                 .description(
@@ -255,6 +278,15 @@ impl MusicApp {
             }
         })
         .detach();
+    }
+}
+
+/// A `SPEEDS` key as the menu shows it.
+fn speed_name(key: &str) -> &'static str {
+    match key {
+        "conservative" => "Prudente",
+        "aggressive" => "Rapide",
+        _ => "Équilibrée",
     }
 }
 

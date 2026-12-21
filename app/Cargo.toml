@@ -12,3 +12,9 @@ edition = "2024"
 # Laya (candle) is ~100× slower unoptimised: optimise dependencies in dev builds too
 [profile.dev.package."*"]
 opt-level = 3
+
+# The quality analysis's own loops (the spectrum) are in core: unoptimised, a
+# song takes ~4x longer to grade. Level 1 gets nearly all of it back and keeps
+# core debuggable.
+[profile.dev.package.music_core]
+opt-level = 1

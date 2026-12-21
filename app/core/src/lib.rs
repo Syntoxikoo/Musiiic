@@ -15,6 +15,7 @@ pub mod settings;
 
 mod download;
 mod rekordbox;
+mod search;
 mod tags;
 mod titles;
 mod tools;

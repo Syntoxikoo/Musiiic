@@ -18,18 +18,24 @@ pub enum Event {
     Start {
         total: usize,
     },
+    /// A song starts. A few download at once, so the `Track*` events of
+    /// different songs interleave: `index` (its place in the list, from 1)
+    /// tells them apart.
     TrackStart {
         query: String,
         index: usize,
         total: usize,
     },
     TrackProgress {
+        index: usize,
         percent: u8,
     },
     TrackDone {
+        index: usize,
         file: String,
     },
     TrackFailed {
+        index: usize,
         query: String,
         reason: String,
     },
@@ -125,8 +131,8 @@ impl Emitter {
     }
 }
 
-/// Asks a running job to stop. The download ends after the song it is on, which
-/// stays in the list, so a later download resumes there; the grading ends after
+/// Asks a running job to stop. The download drops the songs under way, which
+/// stay in the list, so a later download resumes there; the grading ends after
 /// the songs under way. The other jobs don't listen.
 #[derive(Debug, Clone, Default)]
 pub struct Stop(Arc<AtomicBool>);

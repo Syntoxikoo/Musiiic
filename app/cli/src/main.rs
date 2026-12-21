@@ -11,7 +11,7 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand, ValueEnum};
 use music_core::jobs::Task;
 use music_core::library::{self, Library, List};
-use music_core::settings::{BROWSERS, CODECS, QUALITIES, Settings};
+use music_core::settings::{BROWSERS, CODECS, QUALITIES, SPEEDS, Settings};
 use music_core::{dedup, tools_installed};
 use serde_json::{Value, json};
 
@@ -89,7 +89,8 @@ enum Command {
     Config {
         key: Option<Key>,
         /// La nouvelle valeur (unwanted-words : séparés par des virgules ; laya : on/off ;
-        /// cookies-browser : chrome, firefox, safari… ou none ; cookies-file : un chemin ou none)
+        /// cookies-browser : chrome, firefox, safari… ou none ; cookies-file : un chemin ou none ;
+        /// speed : conservative, balanced ou aggressive)
         value: Option<String>,
     },
 }
@@ -101,6 +102,8 @@ enum Key {
     MainFolder,
     Codec,
     Quality,
+    /// Vitesse : morceaux en même temps et requêtes parallèles par fichier
+    Speed,
     MinDuration,
     MaxDuration,
     UnwantedWords,
@@ -109,10 +112,11 @@ enum Key {
     CookiesFile,
 }
 
-const KEYS: [Key; 9] = [
+const KEYS: [Key; 10] = [
     Key::MainFolder,
     Key::Codec,
     Key::Quality,
+    Key::Speed,
     Key::MinDuration,
     Key::MaxDuration,
     Key::UnwantedWords,
@@ -351,6 +355,7 @@ fn get(s: &Settings, key: Key) -> Value {
         Key::MainFolder => json!(s.main_folder),
         Key::Codec => json!(s.codec),
         Key::Quality => json!(s.quality_kbps),
+        Key::Speed => json!(s.speed),
         Key::MinDuration => json!(s.min_duration_s),
         Key::MaxDuration => json!(s.max_duration_s),
         Key::UnwantedWords => json!(s.unwanted_words),
@@ -413,6 +418,16 @@ fn set(s: &mut Settings, key: Key, value: &str) -> anyhow::Result<()> {
             }
             s.quality_kbps = kbps;
         }
+        Key::Speed => {
+            let speed = value.to_lowercase();
+            if !SPEEDS.contains(&speed.as_str()) {
+                bail!(
+                    "vitesse inconnue « {value} » (au choix : {})",
+                    SPEEDS.join(", ")
+                );
+            }
+            s.speed = speed;
+        }
         Key::MinDuration => s.min_duration_s = seconds()?,
         Key::MaxDuration => s.max_duration_s = seconds()?,
         Key::UnwantedWords => {
@@ -474,6 +489,8 @@ mod tests {
         set(&mut s, Key::Quality, "192kbps").unwrap();
         set(&mut s, Key::UnwantedWords, " cover, , remix ").unwrap();
         set(&mut s, Key::Laya, "on").unwrap();
+        set(&mut s, Key::Speed, "Aggressive").unwrap();
+        assert_eq!(s.speed, "aggressive");
         assert_eq!((s.codec.as_str(), s.quality_kbps), ("flac", 192));
         assert_eq!(s.unwanted_words, ["cover", "remix"]);
         assert!(s.use_classifier);
@@ -485,6 +502,7 @@ mod tests {
         assert!(set(&mut s, Key::Quality, "200").is_err());
         assert!(set(&mut s, Key::MinDuration, "900").is_err());
         assert!(set(&mut s, Key::Laya, "maybe").is_err());
+        assert!(set(&mut s, Key::Speed, "fast").is_err());
 
         let mut s = Settings::default();
         set(&mut s, Key::CookiesBrowser, "Firefox").unwrap();
@@ -512,6 +530,7 @@ mod tests {
                 "main-folder",
                 "codec",
                 "quality",
+                "speed",
                 "min-duration",
                 "max-duration",
                 "unwanted-words",

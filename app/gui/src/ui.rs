@@ -15,7 +15,7 @@ mod settings_page;
 mod settings_store;
 mod theme;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use gpui_kit::base::StyledExt;
@@ -60,7 +60,8 @@ struct Job {
     /// Everything it said, for the summary (the sort's breakdown)
     details: Vec<String>,
     failures: Vec<String>,
-    percent: u8,
+    /// The songs downloading (their place in the list) and how far each is, in percent
+    under_way: BTreeMap<usize, u8>,
     done: usize,
     total: usize,
     summary: Option<String>,
@@ -75,6 +76,13 @@ struct Job {
 impl Job {
     fn kind(&self) -> JobKind {
         self.task.kind()
+    }
+
+    /// How far the download is, in percent: the songs handled plus their share
+    /// of the songs under way.
+    fn download_percent(&self) -> f32 {
+        let under_way: f32 = self.under_way.values().map(|&p| p as f32 / 100.).sum();
+        100. * (self.done as f32 + under_way) / self.total.max(1) as f32
     }
 }
 
@@ -194,7 +202,7 @@ impl MusicApp {
             line: String::new(),
             details: vec![],
             failures: vec![],
-            percent: 0,
+            under_way: BTreeMap::new(),
             done: 0,
             total: 0,
             summary: None,
@@ -251,15 +259,28 @@ impl MusicApp {
                 index,
                 total,
             } => {
-                (job.line, job.percent, job.done, job.total) = (query, 0, index - 1, total);
+                (job.line, job.total) = (query, total);
+                job.under_way.insert(index, 0);
             }
-            Event::TrackProgress { percent } => job.percent = percent,
+            Event::TrackProgress { index, percent } => {
+                if let Some(p) = job.under_way.get_mut(&index) {
+                    *p = percent;
+                }
+            }
             Event::Progress { done, total } => (job.done, job.total) = (done, total),
-            Event::TrackDone { file } => {
+            Event::TrackDone { index, file } => {
+                job.under_way.remove(&index);
+                job.done += 1;
                 job.line = format!("✓ {file}");
                 self.reload();
             }
-            Event::TrackFailed { query, reason } => {
+            Event::TrackFailed {
+                index,
+                query,
+                reason,
+            } => {
+                job.under_way.remove(&index);
+                job.done += 1;
                 job.line = format!("✗ {query}");
                 job.failures.push(format!("✗ {query} : {reason}"));
                 self.reload();

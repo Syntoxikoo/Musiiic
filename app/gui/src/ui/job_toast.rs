@@ -1,5 +1,7 @@
 //! The toast that shows a running job's progress.
 
+use std::cell::OnceCell;
+
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::spinner::Spinner;
@@ -11,6 +13,10 @@ use super::{Job, JobToast, MusicApp};
 
 /// A toast that stays while the job runs and redraws with the app.
 pub(super) fn job_toast(app: WeakEntity<MusicApp>) -> Notification {
+    // The toast is its own view, and GPUI reuses a view nobody notified: it
+    // must follow the app's notifies to redraw as the job moves on. Kept here,
+    // the subscription ends with the toast.
+    let follow_app = OnceCell::new();
     Notification::new()
         .id::<JobToast>()
         .autohide(false)
@@ -18,6 +24,7 @@ pub(super) fn job_toast(app: WeakEntity<MusicApp>) -> Notification {
             let Some(app) = app.upgrade() else {
                 return div().into_any_element();
             };
+            follow_app.get_or_init(|| cx.observe(&app, |_, _, cx| cx.notify()));
             match &app.read(cx).job {
                 Some(job) => job_progress(job, cx).into_any_element(),
                 None => div().into_any_element(),
@@ -35,7 +42,7 @@ fn job_progress(job: &Job, cx: &App) -> Div {
                 (job.done + 1).min(job.total),
                 job.total
             ),
-            Some(job.percent as f32),
+            Some(job.download_percent()),
         ),
         _ if job.total > 0 => (
             job.title.to_string(),

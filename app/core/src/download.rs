@@ -1,21 +1,36 @@
 //! Download every song in song_to_download.txt with the yt-dlp crate.
 //!
 //! A song that downloads leaves the list. One that fails or is skipped by the
-//! filters moves to songs_to_redownload.txt.
+//! filters moves to songs_to_redownload.txt. A few songs download at once: most
+//! of a song's time goes to the search and to ffmpeg, not to the transfer.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use anyhow::{Context as _, bail};
-use regex::Regex;
+use futures_util::{StreamExt as _, future, stream};
 use yt_dlp::Downloader;
+use yt_dlp::download::SpeedProfile;
 
 use crate::jobs::{Emitter, Event, Stop};
 use crate::library::{self, Library, List, file_name};
-use crate::settings::Settings;
+use crate::search;
+use crate::settings::{DEFAULT_SPEED, Settings};
 use crate::titles::clean_title;
 use crate::tools;
+
+/// The crate's speed profile for the `speed` setting (parallel requests per
+/// file), and how many songs download at once. Kept low: above 4 or so,
+/// YouTube starts refusing (HTTP 429, bot checks).
+fn speed(name: &str) -> (SpeedProfile, usize) {
+    match name {
+        "conservative" => (SpeedProfile::Conservative, 2),
+        "aggressive" => (SpeedProfile::Aggressive, 4),
+        "balanced" => (SpeedProfile::Balanced, 3),
+        _ => speed(DEFAULT_SPEED),
+    }
+}
 
 pub fn download_all(
     lib: &Library,
@@ -54,7 +69,8 @@ async fn download_all_async(
     let main = lib.main();
     std::fs::create_dir_all(&main)?;
     std::fs::create_dir_all(scratch)?;
-    let mut builder = Downloader::builder(libraries, scratch);
+    let (profile, at_once) = speed(&settings.speed);
+    let mut builder = Downloader::builder(libraries, scratch).with_speed_profile(profile);
     // Never both: yt-dlp would save the browser's cookies over the file.
     if !settings.cookies_file.is_empty() {
         let file = PathBuf::from(&settings.cookies_file);
@@ -67,46 +83,63 @@ async fn download_all_async(
     }
     let downloader = builder.build().await.context("yt-dlp n'a pas démarré")?;
 
+    let total = songs.len();
+    let (downloader, ffmpeg, main) = (&downloader, &ffmpeg, &main);
+    let mut under_way = stream::iter(songs.iter().enumerate())
+        // no new song once a stop is asked
+        .take_while(|_| future::ready(!stop.requested()))
+        .map(|(i, query)| async move {
+            let index = i + 1;
+            out.emit(Event::TrackStart {
+                query: query.clone(),
+                index,
+                total,
+            });
+            let song = Song { query, index };
+            let result =
+                download_one(downloader, ffmpeg, &song, settings, scratch, main, out).await;
+            (song, result)
+        })
+        .buffer_unordered(at_once);
+
+    // Only this loop writes the lists, so the songs under way never race on them.
     let (mut ok, mut failed, mut handled) = (0, 0, 0);
-    for (i, query) in songs.iter().enumerate() {
-        if stop.requested() {
-            break;
-        }
-        out.emit(Event::TrackStart {
-            query: query.clone(),
-            index: i + 1,
-            total: songs.len(),
-        });
-        // A song cut short stays in the list, to be downloaded next time.
-        let result = tokio::select! {
+    loop {
+        // The songs cut short by a stop stay in the list, to be downloaded next time.
+        let (song, result) = tokio::select! {
             // a song that just finished counts, even with a stop pending
             biased;
-            result = download_one(&downloader, &ffmpeg, query, settings, scratch, &main, out) => result,
+            next = under_way.next() => match next {
+                Some(next) => next,
+                None => break,
+            },
             () = stop.wait() => break,
         };
         handled += 1;
-        List::ToDownload.remove(query)?;
+        List::ToDownload.remove(song.query)?;
         match result {
             Ok(path) => {
                 ok += 1;
                 out.emit(Event::TrackDone {
+                    index: song.index,
                     file: file_name(&path),
                 });
             }
             Err(e) => {
                 failed += 1;
-                List::Failed.add_lines(query)?;
+                List::Failed.add_lines(song.query)?;
                 let reason: String = format!("{e:#}").chars().take(200).collect();
                 out.emit(Event::TrackFailed {
-                    query: query.clone(),
+                    index: song.index,
+                    query: song.query.clone(),
                     reason,
                 });
             }
         }
     }
     let mut summary = format!("{ok} téléchargé(s), {failed} échec(s)");
-    if handled < songs.len() {
-        summary = format!("Arrêté : {summary}, {} restant(s)", songs.len() - handled);
+    if handled < total {
+        summary = format!("Arrêté : {summary}, {} restant(s)", total - handled);
     }
     out.emit(Event::Done {
         summary,
@@ -115,27 +148,34 @@ async fn download_all_async(
     Ok(())
 }
 
+/// A line of the download list, and its place in it (from 1).
+struct Song<'a> {
+    query: &'a String,
+    index: usize,
+}
+
 async fn download_one(
     downloader: &Downloader,
     ffmpeg: &Path,
-    query: &str,
+    song: &Song<'_>,
     settings: &Settings,
     scratch: &Path,
     main: &Path,
     out: &Emitter,
 ) -> anyhow::Result<PathBuf> {
+    let (query, index) = (song.query.as_str(), song.index);
     let video = if query.starts_with("http://") || query.starts_with("https://") {
-        downloader.fetch_video_infos(query.to_string()).await
+        let video = downloader.fetch_video_infos(query.to_string()).await.map_err(|e| {
+            eprintln!("{query}: {e}");
+            anyhow::anyhow!("vidéo introuvable ({})", search::short_error(&e))
+        })?;
+        if let Some(why) = search::rejected(&video.title, video.duration.unwrap_or(0), settings) {
+            bail!(why.to_string());
+        }
+        video
     } else {
-        downloader.youtube_extractor().search_first(query).await
-    }
-    .map_err(|e| {
-        eprintln!("{query}: {e}");
-        anyhow::anyhow!("aucun résultat")
-    })?;
-    if let Some(reason) = rejected(&video.title, video.duration.unwrap_or(0), settings) {
-        bail!(reason);
-    }
+        search::find_video(downloader, query, settings).await?
+    };
 
     // The original audio stream, untouched (Matroska takes any codec); the
     // crate's own mp3 encoding is fixed at 192 kb/s, so we encode it ourselves.
@@ -146,11 +186,12 @@ async fn download_one(
             let percent = (fraction * 100.0) as u8;
             if percent >= last.load(Ordering::Relaxed).saturating_add(5) || percent == 100 {
                 last.store(percent, Ordering::Relaxed);
-                out.emit(Event::TrackProgress { percent });
+                out.emit(Event::TrackProgress { index, percent });
             }
         }
     };
-    let original = scratch.join(format!("{}.mka", video.id));
+    // The index keeps apart two lines that find the same video.
+    let original = scratch.join(format!("{index}-{}.mka", video.id));
     downloader
         .download(&video, &original)
         .audio_only()
@@ -164,10 +205,26 @@ async fn download_one(
         song_name(&video.title, video.channel.as_deref()),
         settings.codec
     );
+    // Taken at once (no await in between), so a song finishing alongside
+    // with the same name gets another one.
     let target = library::unique_target(main, &name);
-    encode(ffmpeg, &original, &target, settings)?;
+    std::fs::File::create_new(&target)
+        .with_context(|| format!("impossible de créer {}", target.display()))?;
+    let unfinished = Unfinished(&target);
+    encode(ffmpeg, &original, &target, settings).await?;
+    std::mem::forget(unfinished);
     let _ = std::fs::remove_file(&original);
     Ok(target)
+}
+
+/// Deletes a song file whose encoding failed or was cut short by a stop,
+/// unless forgotten once it is done.
+struct Unfinished<'a>(&'a Path);
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
 }
 
 /// "Artist - Title": YouTube's "Topic" channels title their videos without
@@ -182,24 +239,12 @@ fn song_name(title: &str, channel: Option<&str>) -> String {
     }
 }
 
-/// Why the filters reject this video, if they do.
-fn rejected(title: &str, duration: i64, settings: &Settings) -> Option<String> {
-    let title = title.to_lowercase();
-    if !(settings.min_duration_s as i64..=settings.max_duration_s as i64).contains(&duration) {
-        return Some(format!(
-            "durée {}:{:02} hors limites",
-            duration / 60,
-            duration % 60
-        ));
-    }
-    let unwanted = settings.unwanted_words.iter().any(|w| {
-        Regex::new(&format!(r"\b{}\b", regex::escape(&w.to_lowercase())))
-            .is_ok_and(|re| re.is_match(&title))
-    });
-    unwanted.then(|| "version non voulue (cover, live...)".into())
-}
-
-fn encode(ffmpeg: &Path, input: &Path, output: &Path, settings: &Settings) -> anyhow::Result<()> {
+async fn encode(
+    ffmpeg: &Path,
+    input: &Path,
+    output: &Path,
+    settings: &Settings,
+) -> anyhow::Result<()> {
     let bitrate = format!("{}k", settings.quality_kbps);
     let codec: &[&str] = match settings.codec.as_str() {
         "mp3" => &["-c:a", "libmp3lame", "-b:a", &bitrate],
@@ -209,16 +254,20 @@ fn encode(ffmpeg: &Path, input: &Path, output: &Path, settings: &Settings) -> an
         "wav" => &["-c:a", "pcm_s16le"],
         other => bail!("format {other} inconnu (mp3, m4a, opus, flac ou wav)"),
     };
-    let result = tools::command(ffmpeg)
+    let mut command = tools::command(ffmpeg);
+    command
         .args(["-v", "error", "-y", "-i"])
         .arg(input)
         .args(["-vn", "-map_metadata", "0"])
         .args(codec)
-        .arg(output)
+        .arg(output);
+    // Async, so the other songs go on meanwhile; killed if a stop cuts it short.
+    let result = tokio::process::Command::from(command)
+        .kill_on_drop(true)
         .output()
+        .await
         .context("ffmpeg n'a pas démarré")?;
     if !result.status.success() {
-        let _ = std::fs::remove_file(output);
         bail!(
             "conversion échouée : {}",
             String::from_utf8_lossy(&result.stderr).trim()
@@ -248,10 +297,11 @@ mod tests {
     }
 
     #[test]
-    fn filter_rejects_short_and_unwanted() {
-        let s = Settings::default();
-        assert_eq!(rejected("Undercover Lover", 200, &s), None);
-        assert!(rejected("x", 30, &s).is_some());
-        assert!(rejected("Song (Live at Wembley)", 200, &s).is_some());
+    fn every_speed_is_known() {
+        for name in crate::settings::SPEEDS {
+            let fallback = name != &DEFAULT_SPEED && speed(name) == speed(DEFAULT_SPEED);
+            assert!(!fallback, "{name} falls back to the default");
+        }
+        assert_eq!(speed("warp"), speed(DEFAULT_SPEED));
     }
 }

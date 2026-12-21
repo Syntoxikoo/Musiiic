@@ -1,6 +1,7 @@
 //! Run a core job in the foreground and print its events: readable lines, or
 //! one JSON object per line with `--json`.
 
+use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
@@ -50,6 +51,10 @@ struct Printer<'a> {
     /// Progress goes to stderr, on one line, only when someone is watching.
     live: bool,
     progress_shown: bool,
+    /// Songs in the download list, for the `[index/total]` prefix
+    total: usize,
+    /// The songs downloading (their place in the list) and how far each is, in percent
+    under_way: BTreeMap<usize, u8>,
 }
 
 impl<'a> Printer<'a> {
@@ -60,10 +65,25 @@ impl<'a> Printer<'a> {
             json,
             live,
             progress_shown: false,
+            total: 0,
+            under_way: BTreeMap::new(),
         }
     }
 
     fn event(&mut self, event: &Event) {
+        match event {
+            Event::Start { total } => self.total = *total,
+            Event::TrackStart { index, .. } => {
+                self.under_way.insert(*index, 0);
+            }
+            Event::TrackProgress { index, percent } => {
+                self.under_way.insert(*index, *percent);
+            }
+            Event::TrackDone { index, .. } | Event::TrackFailed { index, .. } => {
+                self.under_way.remove(index);
+            }
+            _ => {}
+        }
         if self.json {
             if let Some(value) = to_json(event) {
                 println!("{value}");
@@ -71,7 +91,12 @@ impl<'a> Printer<'a> {
             return;
         }
         match event {
-            Event::TrackProgress { percent } => self.progress(&format!("{percent} %")),
+            Event::TrackProgress { .. } => {
+                let line: Vec<String> = (self.under_way.iter())
+                    .map(|(index, percent)| format!("[{index}] {percent} %"))
+                    .collect();
+                self.progress(&line.join("   "));
+            }
             Event::Progress { done, total } => self.progress(&format!("{done}/{total}")),
             other => {
                 if let Some(line) = self.text(other) {
@@ -89,8 +114,12 @@ impl<'a> Printer<'a> {
                 index,
                 total,
             } => format!("[{index}/{total}] {query}"),
-            Event::TrackDone { file } => format!("    ✓ {file}"),
-            Event::TrackFailed { query, reason } => format!("    ✗ {query} : {reason}"),
+            Event::TrackDone { index, file } => format!("[{index}/{}] ✓ {file}", self.total),
+            Event::TrackFailed {
+                index,
+                query,
+                reason,
+            } => format!("[{index}/{}] ✗ {query} : {reason}", self.total),
             Event::Duplicate(pair) => format!(
                 "{:<11} garde  {}\n{:<11} copie  {}",
                 kind_label(pair.kind),
@@ -157,10 +186,14 @@ fn to_json(event: &Event) -> Option<Value> {
             index,
             total,
         } => json!({"event": "track_start", "query": query, "index": index, "total": total}),
-        Event::TrackDone { file } => json!({"event": "track_done", "file": file}),
-        Event::TrackFailed { query, reason } => {
-            json!({"event": "track_failed", "query": query, "reason": reason})
+        Event::TrackDone { index, file } => {
+            json!({"event": "track_done", "index": index, "file": file})
         }
+        Event::TrackFailed {
+            index,
+            query,
+            reason,
+        } => json!({"event": "track_failed", "index": index, "query": query, "reason": reason}),
         Event::Duplicate(pair) => {
             let (kind, confidence) = match pair.kind {
                 DuplicateKind::Exact => ("exact", None),
