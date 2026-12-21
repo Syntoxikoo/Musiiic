@@ -69,19 +69,7 @@ async fn download_all_async(
     let main = lib.main();
     std::fs::create_dir_all(&main)?;
     std::fs::create_dir_all(scratch)?;
-    let (profile, at_once) = speed(&settings.speed);
-    let mut builder = Downloader::builder(libraries, scratch).with_speed_profile(profile);
-    // Never both: yt-dlp would save the browser's cookies over the file.
-    if !settings.cookies_file.is_empty() {
-        let file = PathBuf::from(&settings.cookies_file);
-        if !file.is_file() {
-            bail!("fichier de cookies introuvable : {}", file.display());
-        }
-        builder = builder.with_cookies(file);
-    } else if !settings.cookies_browser.is_empty() {
-        builder = builder.with_cookies_from_browser(&settings.cookies_browser);
-    }
-    let downloader = builder.build().await.context("yt-dlp n'a pas démarré")?;
+    let (downloader, at_once) = downloader(libraries, scratch, settings).await?;
 
     let total = songs.len();
     let (downloader, ffmpeg, main) = (&downloader, &ffmpeg, &main);
@@ -148,6 +136,29 @@ async fn download_all_async(
     Ok(())
 }
 
+/// yt-dlp set up with the settings' speed and cookies, saving into `scratch`,
+/// and how many songs to download at once.
+pub(crate) async fn downloader(
+    libraries: yt_dlp::client::Libraries,
+    scratch: &Path,
+    settings: &Settings,
+) -> anyhow::Result<(Downloader, usize)> {
+    let (profile, at_once) = speed(&settings.speed);
+    let mut builder = Downloader::builder(libraries, scratch).with_speed_profile(profile);
+    // Never both: yt-dlp would save the browser's cookies over the file.
+    if !settings.cookies_file.is_empty() {
+        let file = PathBuf::from(&settings.cookies_file);
+        if !file.is_file() {
+            bail!("fichier de cookies introuvable : {}", file.display());
+        }
+        builder = builder.with_cookies(file);
+    } else if !settings.cookies_browser.is_empty() {
+        builder = builder.with_cookies_from_browser(&settings.cookies_browser);
+    }
+    let downloader = builder.build().await.context("yt-dlp n'a pas démarré")?;
+    Ok((downloader, at_once))
+}
+
 /// A line of the download list, and its place in it (from 1).
 struct Song<'a> {
     query: &'a String,
@@ -177,28 +188,9 @@ async fn download_one(
         search::find_video(downloader, query, settings).await?
     };
 
-    // The original audio stream, untouched (Matroska takes any codec); the
-    // crate's own mp3 encoding is fixed at 192 kb/s, so we encode it ourselves.
-    let last = Arc::new(AtomicU8::new(0));
-    let progress = {
-        let (out, last) = (out.clone(), last.clone());
-        move |fraction: f64| {
-            let percent = (fraction * 100.0) as u8;
-            if percent >= last.load(Ordering::Relaxed).saturating_add(5) || percent == 100 {
-                last.store(percent, Ordering::Relaxed);
-                out.emit(Event::TrackProgress { index, percent });
-            }
-        }
-    };
     // The index keeps apart two lines that find the same video.
     let original = scratch.join(format!("{index}-{}.mka", video.id));
-    downloader
-        .download(&video, &original)
-        .audio_only()
-        .with_progress(progress)
-        .execute()
-        .await
-        .map_err(|e| anyhow::anyhow!("téléchargement échoué ({e})"))?;
+    download_audio(downloader, &video, &original, index, out).await?;
 
     let name = format!(
         "{}.{}",
@@ -211,15 +203,54 @@ async fn download_one(
     std::fs::File::create_new(&target)
         .with_context(|| format!("impossible de créer {}", target.display()))?;
     let unfinished = Unfinished(&target);
-    encode(ffmpeg, &original, &target, settings).await?;
+    encode(
+        ffmpeg,
+        &original,
+        &target,
+        &settings.codec,
+        settings.quality_kbps,
+        None,
+    )
+    .await?;
     std::mem::forget(unfinished);
     let _ = std::fs::remove_file(&original);
     Ok(target)
 }
 
+/// The video's original audio stream, untouched (Matroska takes any codec),
+/// into `original`; its progress goes out as song `index`'s. The crate's own
+/// mp3 encoding is fixed at 192 kb/s, so [`encode`] does that.
+pub(crate) async fn download_audio(
+    downloader: &Downloader,
+    video: &yt_dlp::model::Video,
+    original: &Path,
+    index: usize,
+    out: &Emitter,
+) -> anyhow::Result<()> {
+    let last = Arc::new(AtomicU8::new(0));
+    let progress = {
+        let (out, last) = (out.clone(), last.clone());
+        move |fraction: f64| {
+            let percent = (fraction * 100.0) as u8;
+            if percent >= last.load(Ordering::Relaxed).saturating_add(5) || percent == 100 {
+                last.store(percent, Ordering::Relaxed);
+                out.emit(Event::TrackProgress { index, percent });
+            }
+        }
+    };
+    downloader
+        .download(video, original)
+        .audio_only()
+        .with_progress(progress)
+        .execute()
+        .await
+        .map_err(|e| anyhow::anyhow!("téléchargement échoué ({e})"))?;
+    Ok(())
+}
+
 /// Deletes a song file whose encoding failed or was cut short by a stop,
 /// unless forgotten once it is done.
-struct Unfinished<'a>(&'a Path);
+pub(crate) struct Unfinished<'a>(pub(crate) &'a Path);
 
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
@@ -239,28 +270,35 @@ fn song_name(title: &str, channel: Option<&str>) -> String {
     }
 }
 
-async fn encode(
+/// Encode `input` as `format` (a file extension), lossy ones at `kbps`;
+/// `filter` is an ffmpeg audio filter chain run first.
+pub(crate) async fn encode(
     ffmpeg: &Path,
     input: &Path,
     output: &Path,
-    settings: &Settings,
+    format: &str,
+    kbps: u32,
+    filter: Option<&str>,
 ) -> anyhow::Result<()> {
-    let bitrate = format!("{}k", settings.quality_kbps);
-    let codec: &[&str] = match settings.codec.as_str() {
+    let bitrate = format!("{kbps}k");
+    let codec: &[&str] = match format {
         "mp3" => &["-c:a", "libmp3lame", "-b:a", &bitrate],
         "m4a" => &["-c:a", "aac", "-b:a", &bitrate],
         "opus" => &["-c:a", "libopus", "-b:a", &bitrate],
-        "flac" => &["-c:a", "flac"],
+        "flac" => &["-c:a", "flac", "-sample_fmt", "s16"],
         "wav" => &["-c:a", "pcm_s16le"],
-        other => bail!("format {other} inconnu (mp3, m4a, opus, flac ou wav)"),
+        "aiff" | "aif" => &["-c:a", "pcm_s16be"],
+        other => bail!("format {other} inconnu (mp3, m4a, opus, flac, wav ou aiff)"),
     };
     let mut command = tools::command(ffmpeg);
     command
         .args(["-v", "error", "-y", "-i"])
         .arg(input)
-        .args(["-vn", "-map_metadata", "0"])
-        .args(codec)
-        .arg(output);
+        .args(["-vn", "-map_metadata", "0"]);
+    if let Some(filter) = filter {
+        command.args(["-af", filter]);
+    }
+    command.args(codec).arg(output);
     // Async, so the other songs go on meanwhile; killed if a stop cuts it short.
     let result = tokio::process::Command::from(command)
         .kill_on_drop(true)

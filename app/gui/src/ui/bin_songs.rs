@@ -1,19 +1,23 @@
 //! The dialog a click on a bar of the quality chart opens: the songs in that
-//! bar, each one's whole analysis in its tooltip.
+//! bar, each one's whole analysis in its tooltip. The ticked ones can be
+//! looked for on YouTube in a better copy, which takes their place (see
+//! `music_core::upgrade`).
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{
-    App, Context, Div, Hsla, IntoElement, ParentElement as _, Render, Styled as _, Window, div,
-    prelude::*, px,
+    App, Context, Div, Hsla, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::audio_analysis::Report;
+use music_core::jobs;
 use music_core::quality::Grade;
 
 use super::quality_chart::{Metric, num};
@@ -39,10 +43,15 @@ impl MusicApp {
                 .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
         });
         let title = format!("{} morceau(x) · {}", songs.len(), metric.names(bin).1);
-        let list = cx.new(|_| SongList {
+        let app = cx.entity();
+        let list = cx.new(|cx| SongList {
+            app: app.downgrade(),
             metric,
             root: self.library.root.clone(),
+            selected: vec![false; songs.len()],
             songs: songs.into_iter().map(Rc::new).collect(),
+            // the search button waits for the running job to end
+            _follow_app: cx.observe(&app, |_, _, cx| cx.notify()),
         });
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title.clone()).w(px(720.)).child(list.clone())
@@ -72,15 +81,48 @@ impl Song {
     }
 }
 
-/// The dialog's content: one row per song, read-only.
+/// The dialog's content: one row per song; the ticked ones can be upgraded.
 struct SongList {
+    app: WeakEntity<MusicApp>,
     metric: Metric,
     root: PathBuf,
     songs: Vec<Rc<Song>>,
+    /// Ticked, for each song
+    selected: Vec<bool>,
+    _follow_app: Subscription,
 }
 
 impl SongList {
-    fn row(&self, ix: usize, cx: &App) -> impl IntoElement {
+    /// A song graded A has nothing better to find.
+    fn can_upgrade(&self, ix: usize) -> bool {
+        self.songs[ix].grade != Grade::A
+    }
+
+    fn upgrade(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let files: Vec<PathBuf> = self
+            .songs
+            .iter()
+            .zip(&self.selected)
+            .filter(|(_, selected)| **selected)
+            .map(|(song, _)| song.path.clone())
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        window.close_dialog(cx);
+        let _ = self.app.update(cx, |app, cx| {
+            app.start(jobs::Task::Upgrade(files), window, cx)
+        });
+    }
+
+    fn row(&self, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let checkbox = Checkbox::new(("bin-pick", ix))
+            .checked(self.selected[ix])
+            .disabled(!self.can_upgrade(ix))
+            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                this.selected[ix] = *checked;
+                cx.notify();
+            }));
         let theme = cx.theme();
         let song = self.songs[ix].clone();
         let folder = song
@@ -103,6 +145,7 @@ impl SongList {
             .border_b_1()
             .border_color(theme.border)
             .hover(|s| s.bg(theme.list_hover))
+            .child(checkbox)
             .child(
                 v_flex()
                     .flex_1()
@@ -145,17 +188,54 @@ impl SongList {
 impl Render for SongList {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let selectable = (0..self.songs.len())
+            .filter(|&ix| self.can_upgrade(ix))
+            .count();
+        let selected = self.selected.iter().filter(|s| **s).count();
+        let all = selectable > 0 && selected == selectable;
+        let busy = self
+            .app
+            .upgrade()
+            .is_some_and(|app| app.read(cx).job.is_some());
         let rows: Vec<_> = (0..self.songs.len())
             .map(|ix| self.row(ix, cx).into_any_element())
             .collect();
+        let header = h_flex()
+            .gap_3()
+            .px_2()
+            .text_xs()
+            .text_color(muted)
+            .child(
+                Checkbox::new("bin-pick-all")
+                    .checked(all)
+                    .indeterminate(selected > 0 && !all)
+                    .disabled(selectable == 0)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        for ix in 0..this.songs.len() {
+                            this.selected[ix] = *checked && this.can_upgrade(ix);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(div().flex_1().child("TOUT SÉLECTIONNER"));
+        let search = Button::new("bin-upgrade")
+            .primary()
+            .label(format!("Chercher une meilleure version ({selected})"))
+            .disabled(selected == 0 || busy)
+            .on_click(cx.listener(|this, _, window, cx| this.upgrade(window, cx)));
+        let search = if busy {
+            search.tooltip("Une tâche est déjà en cours")
+        } else {
+            search
+        };
         v_flex()
             .gap_3()
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("Survolez un morceau pour voir toute son analyse."),
-            )
+            .child(div().text_sm().text_color(muted).child(
+                "Cochez des morceaux pour chercher sur YouTube une meilleure version du même \
+                 enregistrement : elle prend leur place, l'ancien fichier va dans replaced/. \
+                 Survolez un morceau pour voir toute son analyse.",
+            ))
+            .child(header)
             .child(
                 v_flex()
                     .id("bin-songs")
@@ -164,12 +244,25 @@ impl Render for SongList {
                     .children(rows),
             )
             .child(
-                h_flex().justify_end().child(
-                    Button::new("bin-close")
-                        .ghost()
-                        .label("Fermer")
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                ),
+                h_flex()
+                    .gap_3()
+                    .justify_between()
+                    // wraps, so the buttons keep their width
+                    .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().warning).child(
+                        "Fermez Rekordbox avant : ses morceaux gardent repères et playlists.",
+                    ))
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_2()
+                            .child(
+                                Button::new("bin-close")
+                                    .ghost()
+                                    .label("Fermer")
+                                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                            )
+                            .child(search),
+                    ),
             )
     }
 }

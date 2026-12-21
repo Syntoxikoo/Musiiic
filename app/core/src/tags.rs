@@ -80,6 +80,74 @@ pub fn write(path: &Path, fields: &[(&str, &str)]) -> anyhow::Result<()> {
     }
 }
 
+/// Put the tag of `from` (every field, cover art included) on `to`, a file
+/// of the same format, in place of its own. A `from` with no tag leaves `to`
+/// as it is.
+pub fn copy_all(from: &Path, to: &Path) -> anyhow::Result<()> {
+    let kind = file_type(from)?;
+    if file_type(to)? != kind {
+        bail!(
+            "formats différents : {} et {}",
+            from.display(),
+            to.display()
+        );
+    }
+    let source = &mut File::open(from)?;
+    let target = &mut OpenOptions::new().read(true).write(true).open(to)?;
+    // The tag in the slot `$get` (set with `$set`) of a file of type `$file`.
+    macro_rules! move_tag {
+        ($file:ty, $get:ident, $set:ident) => {
+            transplant::<$file, _>(
+                source,
+                target,
+                |f| f.$get().cloned(),
+                |f, t| {
+                    f.$set(t);
+                },
+            )
+        };
+    }
+    match kind {
+        FileType::Mpeg => move_tag!(MpegFile, id3v2, set_id3v2),
+        FileType::Wav => move_tag!(WavFile, id3v2, set_id3v2),
+        FileType::Aiff => move_tag!(AiffFile, id3v2, set_id3v2),
+        FileType::Aac => move_tag!(AacFile, id3v2, set_id3v2),
+        FileType::Mp4 => move_tag!(Mp4File, ilst, set_ilst),
+        // FLAC keeps its pictures with the comments
+        FileType::Flac => move_tag!(FlacFile, vorbis_comments, set_vorbis_comments),
+        FileType::Opus => transplant::<OpusFile, _>(
+            source,
+            target,
+            |f| Some(f.vorbis_comments().clone()),
+            |f, t| *f.vorbis_comments_mut() = t,
+        ),
+        FileType::Vorbis => transplant::<VorbisFile, _>(
+            source,
+            target,
+            |f| Some(f.vorbis_comments().clone()),
+            |f, t| *f.vorbis_comments_mut() = t,
+        ),
+        other => bail!("étiquettes non gérées pour le format {other:?}"),
+    }
+}
+
+fn transplant<F: AudioFile, T: Fields>(
+    source: &mut File,
+    target: &mut File,
+    get: impl FnOnce(&F) -> Option<T>,
+    set: impl FnOnce(&mut F, T),
+) -> anyhow::Result<()> {
+    let Some(tag) = get(&F::read_from(source, ParseOptions::new())?) else {
+        return Ok(());
+    };
+    let options = tag.write_options();
+    let mut audio = F::read_from(target, ParseOptions::new())?;
+    set(&mut audio, tag);
+    target.rewind()?;
+    audio.save_to(target, options)?;
+    Ok(())
+}
+
 /// `dir/.name.ext.tmp`: hidden, and not an audio extension, so the library ignores it.
 fn temp_path(path: &Path) -> PathBuf {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -231,6 +299,21 @@ mod tests {
             path.display()
         );
         assert!(!temp_path(path).exists());
+    }
+
+    #[test]
+    fn a_copy_takes_every_field_of_the_original() {
+        let (_dir, original) = copy(&fixture("complete_xing.mp3"), "old.mp3");
+        let (_dir2, new) = copy(&fixture("complete_xing.mp3"), "new.mp3");
+        write(&original, &[("A", "kept"), ("B", "too")]).unwrap();
+        write(&new, &[("A", "youtube"), ("Z", "gone")]).unwrap();
+
+        copy_all(&original, &new).unwrap();
+        assert_eq!(
+            read(&new, &["A", "B", "Z"]).unwrap(),
+            [Some("kept".into()), Some("too".into()), None]
+        );
+        crate::audio_analysis::analyze(&new).unwrap();
     }
 
     #[test]

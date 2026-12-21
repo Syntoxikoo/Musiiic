@@ -3,7 +3,8 @@
 //! Background jobs report in a toast with their progress; when one ends, a
 //! summary toast takes its place. A duplicate scan ends with a dialog where
 //! the user picks the files to move. A click on a bar of the quality chart
-//! lists its songs in another.
+//! lists its songs in another, where the ticked ones can be replaced by a
+//! better copy.
 
 mod bin_songs;
 mod dedup_review;
@@ -181,6 +182,7 @@ impl MusicApp {
             jobs::Task::Sort { apply: true } => "Mise à jour des dossiers",
             jobs::Task::FetchClassifier => "Classificateur Laya",
             jobs::Task::GradeLibrary { .. } => "Analyse de la qualité audio",
+            jobs::Task::Upgrade(_) => "Recherche de meilleures versions",
         };
 
         let settings = settings_store::get(cx).clone();
@@ -358,7 +360,7 @@ impl MusicApp {
                     .content(move |_, _, cx| parse_details(&details, cx).into_any_element())
                     .autohide(false)
             }
-            jobs::Task::Download if !job.failures.is_empty() => {
+            jobs::Task::Download | jobs::Task::Upgrade(_) if !job.failures.is_empty() => {
                 let mut lines = job.failures.iter().take(5).cloned().collect::<Vec<_>>();
                 if job.failures.len() > 5 {
                     lines.push(format!("… et {} autre(s)", job.failures.len() - 5));

@@ -3,47 +3,11 @@
 A small desktop app (macOS, Windows) for downloading batches of songs, cleaning up
 duplicates and sorting the library by Rekordbox playlist. 
 
-A Cargo workspace in `app/`: `core` does the work and knows nothing of the
-window (it doesn't depend on GPUI), `gui` draws it.
-
-```
-app/core/src/          music_core (library)
-    lib.rs             what the UI may use: dedup, jobs, library, settings
-    jobs.rs            runs a task on a background thread, sends Events to the UI
-    download.rs        yt-dlp crate: search, download, encode
-    dedup.rs           exact copies (ffmpeg + sha256), same title (regex), Laya
-    rekordbox/         sort by playlist: Rekordbox master.db (SQLCipher) + analysis files
-    titles.rs          YouTube title cleanup, comparison keys
-    library.rs         app and library folder layout, song lists, file helpers
-    settings.rs        the app's settings (settings.json)
-    tools.rs           yt-dlp and ffmpeg binaries, installed on first use
-app/gui/src/           MUSIIIC (the app; GPUI Kit: GPUI + gpui-component)
-    main.rs            window, Dock icon (macOS)
-    ui.rs              app state, jobs, actions, screen switching
-    ui/home.rs         Home screen: job buttons, library card
-    ui/download.rs     Download screen: song lists
-    ui/settings_page.rs  Settings screen
-    ui/dedup_review.rs the dialog after a duplicate scan
-    ui/job_toast.rs    a running job's progress
-    ui/settings_store.rs, ui/theme.rs   the UI's copy of the settings, their look
-app/cli/src/           musiiic-cli (the same work without the window, on top of core)
-    main.rs            commands, settings, status
-    job.rs             runs a job in the foreground, prints its events (text or JSON lines)
-app/gui/build.rs       embeds the icon in the Windows .exe
-scripts/package-macos.sh       MUSIIIC.app (with musiiic-cli) → MUSIIIC.dmg
-scripts/windows-installer.iss  MUSIIIC-setup.exe (both exes, on the PATH)
-raycast/               Raycast script commands on top of musiiic-cli
-app/gui/assets/        app icon: icon-source.png → make_icon.sh → icon.png, .ico, .icns
-```
-
-`cargo test` in `app/` tests all three; `cargo test -p music_core` skips the UI.
 
 ## Command line
 
 `musiiic-cli` does what the app does without opening it (scripts, Raycast,
-agents). It uses the same song lists, settings and library folder. It isn't
-called `musiiic` because macOS ignores case in file names, so it would
-overwrite `target/release/MUSIIIC`.
+agents). It uses the same song lists, settings and library folder.
 
 It ships with the app:
 
@@ -65,6 +29,7 @@ musiiic-cli retry                           failed songs back into the list
 musiiic-cli download                        download the list
 musiiic-cli dedup [--clean]                 find duplicates; --clean moves the copies to duplicates/
 musiiic-cli sort [--apply]                  Rekordbox playlist sort; a dry run without --apply
+musiiic-cli upgrade <file> […]              replace songs by a better copy from YouTube (Rekordbox closed)
 musiiic-cli status                          library, lists, installed tools
 musiiic-cli library [<folder>]              show or change the library folder
 musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-duration,
@@ -79,8 +44,6 @@ musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-du
   `done`); an error is `{"error": …}`.
 - `--library <folder>`: that library for this command only.
 - Exit code: 0 ok, 1 error, 2 a download finished with failures.
-- One job at a time: a job started while another runs, in the app or the
-  command line, stops at once (lock file `job.lock` in the app folder).
 - The open app keeps its own copy of the settings: changes made with `config`
   reach it at its next start.
 
@@ -96,8 +59,11 @@ musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-du
   asked about title pairs the regex can't settle. Optional and off by default.
   turns it on and downloads its weights (≈ 840 MB) from Hugging Face into
   the Hugging Face cache (`~/.cache/huggingface`). 
-### Duplicates
 
+## Audio management
+The project is meant to help DJs manage their music and audio files, for this purpose, a *duplicates-finder* 
+### Duplicates
+how duplicates are found:
 1. **Exact**: files whose lengths are within 1 s are decoded with ffmpeg (mono,
    16 kHz) and hashed. Same hash = same audio, whatever the name and tags.
 2. **Same title**: the cleaned-up titles match (regex: `(Official Video)`,
@@ -105,8 +71,30 @@ musiiic-cli config [<key> [<value>]]        codec, quality, min-duration, max-du
 3. **Laya** (only when turned on in the settings): titles that differ but share at least half their words, with lengths within 2 s. Laya chooses between *same recording*, *different version
    (remix, live, edit…)* and *different songs*.
 
+once the duplicates finder has ran, a pop up open and let the user pick the file to delete
+
 The kept file is the one in `in-play/` (in a playlist), else the largest; ⇄ in the
 dialog swaps it. Files only ever move to `duplicates/`; nothing is deleted.
+
+### Better versions
+
+A click on a bar of the quality chart lists its songs; the ticked ones are
+looked for on YouTube by their file name (like a download), trying the 3 best
+results. A result replaces the song only if it is the **same recording**
+(the starts of both, decoded at 11 kHz, correlate at 70 % or more), it
+lacks neither the song's start nor its end, and its grade, measured on the
+encoded copy, is **better**.
+
+The copy is **lined up** on the song to the sample: what it has before the
+song (a video's intro) is cut, missing silence is added, its end is cut at
+the song's length. Rekordbox's cues, loops and beat grid are in milliseconds
+from the file's start, so they stay on the beat. It is encoded in the song's
+own format and sample rate (the settings' bitrate), takes the song's tags
+(cover, comments, ratings…) and its path; the old file goes to `replaced/`.
+
+Rekordbox must be closed. Its tracks for the song keep their path, cues and
+playlists; their size, bitrate, sample rate and length are updated in
+master.db (backed up first as `master.before-upgrade-<date>.db`).
 
 ## App folder
 
@@ -135,4 +123,5 @@ folder (`musiiic/config.json`).
     in-play/                 new downloads + songs in a Rekordbox playlist
     unsorted/                songs in no playlist
     duplicates/              copies moved out from the duplicates dialog
+    replaced/                songs a better copy took the place of
 ```
