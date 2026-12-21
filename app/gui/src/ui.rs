@@ -2,8 +2,10 @@
 //!
 //! Background jobs report in a toast with their progress; when one ends, a
 //! summary toast takes its place. A duplicate scan ends with a dialog where
-//! the user picks the files to move.
+//! the user picks the files to move. A click on a bar of the quality chart
+//! lists its songs in another.
 
+mod bin_songs;
 mod dedup_review;
 mod download;
 mod home;
@@ -491,6 +493,12 @@ fn format_size(bytes: u64) -> String {
     }
 }
 
+/// 245.3 → "4:05"
+fn minutes(seconds: f64) -> String {
+    let s = seconds.round() as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 /// The sort's "label : value" lines as a table: muted label, bold value on the right.
 fn parse_details(lines: &[String], cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
@@ -560,6 +568,12 @@ fn code(text: &str, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_read_as_minutes() {
+        assert_eq!(minutes(245.3), "4:05");
+        assert_eq!(minutes(59.6), "1:00");
+    }
 
     #[test]
     fn sizes_are_metric() {

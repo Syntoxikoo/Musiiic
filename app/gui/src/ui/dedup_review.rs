@@ -15,7 +15,7 @@ use gpui_kit::{
 use music_core::dedup::{DuplicateKind, DuplicatePair, SongFile};
 use music_core::jobs;
 
-use super::{MusicApp, format_size};
+use super::{MusicApp, format_size, minutes};
 
 impl MusicApp {
     pub(super) fn review_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -241,21 +241,4 @@ fn info_cell(pair: &DuplicatePair, cx: &App) -> Div {
                 .text_color(theme.muted_foreground)
                 .child(detail),
         )
-}
-
-/// 245.3 → "4:05"
-fn minutes(seconds: f64) -> String {
-    let s = seconds.round() as u64;
-    format!("{}:{:02}", s / 60, s % 60)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lengths_read_as_minutes() {
-        assert_eq!(minutes(245.3), "4:05");
-        assert_eq!(minutes(59.6), "1:00");
-    }
 }
