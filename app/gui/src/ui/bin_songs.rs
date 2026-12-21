@@ -275,7 +275,7 @@ impl Render for SongList {
 }
 
 /// Green for the good grades, orange for the lossy ones, red for the bad.
-fn grade_color(grade: Grade, cx: &App) -> Hsla {
+pub(super) fn grade_color(grade: Grade, cx: &App) -> Hsla {
     let theme = cx.theme();
     match grade {
         Grade::A | Grade::B => theme.success,

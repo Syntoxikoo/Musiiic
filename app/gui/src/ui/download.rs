@@ -9,7 +9,7 @@ use gpui_kit::{
 use music_core::jobs::{self, JobKind};
 use music_core::library::{self, List};
 
-use super::{MusicApp, Screen, card};
+use super::{MusicApp, Screen, Target, card};
 
 impl MusicApp {
     pub(super) fn download(&self, cx: &mut Context<Self>) -> Div {
@@ -18,6 +18,7 @@ impl MusicApp {
         let current = downloading.map(|j| j.line.clone());
 
         let start = Button::new("start")
+            .flex_1()
             .primary()
             .label(match downloading {
                 Some(job) => t!(
@@ -95,13 +96,22 @@ impl MusicApp {
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
                     )
                     .child(
-                        Button::new("paste")
-                            .flex_1()
-                            .label(t!("download.paste"))
-                            .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
+                        self.tour_target(
+                            Target::Paste,
+                            Button::new("paste")
+                                .label(t!("download.paste"))
+                                .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
+                            cx,
+                        )
+                        .flex_1(),
                     ),
             )
-            .child(h_flex().gap_3().child(start.flex_1()).children(stop))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(self.tour_target(Target::Start, start, cx).flex_1())
+                    .children(stop),
+            )
             .child(
                 h_flex()
                     .items_start()

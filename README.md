@@ -71,10 +71,13 @@ how duplicates are found:
 3. **Laya** (only when turned on in the settings): titles that differ but share at least half their words, with lengths within 2 s. Laya chooses between *same recording*, *different version
    (remix, live, edit…)* and *different songs*.
 
-once the duplicates finder has ran, a pop up open and let the user pick the file to delete
+once the duplicates finder has ran, a pop up open and let the user pick the file to keep
 
-The kept file is the one in `in-play/` (in a playlist), else the largest; ⇄ in the
-dialog swaps it. Files only ever move to `duplicates/`; nothing is deleted.
+Each group shows one card per version, with its grade. The highlighted card is
+the one kept, the others go to `duplicates/`: click another card to keep it
+instead, or the highlighted one to keep every version. By default the kept file
+is the best graded, then the one in `in-play/` (in a playlist), then the
+largest. Files only ever move to `duplicates/`; nothing is deleted.
 
 ### Better versions
 

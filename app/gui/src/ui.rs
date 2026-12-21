@@ -4,7 +4,8 @@
 //! summary toast takes its place. A duplicate scan ends with a dialog where
 //! the user picks the files to move. A click on a bar of the quality chart
 //! lists its songs in another, where the ticked ones can be replaced by a
-//! better copy.
+//! better copy. At the first launch, a guided tour points at the main
+//! controls one by one (`tutorial.rs`).
 
 mod bin_songs;
 mod dedup_review;
@@ -15,6 +16,7 @@ mod quality_chart;
 mod settings_page;
 mod settings_store;
 mod theme;
+mod tutorial;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -31,10 +33,11 @@ use gpui_kit::{
     SharedString, Styled as _, Subscription, Task, WeakEntity, Window, div, prelude::*, px,
 };
 use music_core::audio_analysis::Report;
-use music_core::dedup::DuplicatePair;
+use music_core::dedup::DuplicateGroup;
 use music_core::jobs::{self, Event, JobKind, Msg};
 use music_core::library::{Library, List, Stats};
 use music_core::quality::{self, Grade};
+use tutorial::Target;
 
 /// Load the settings and apply their look. After `gpui_kit::init`.
 pub fn init(cx: &mut App) {
@@ -109,8 +112,8 @@ pub struct MusicApp {
     to_download: Vec<String>,
     failed: Vec<String>,
     job: Option<Job>,
-    /// Pairs reported by the running duplicate scan
-    found: Vec<DuplicatePair>,
+    /// Groups reported by the running duplicate scan
+    found: Vec<DuplicateGroup>,
     /// The report and grade stored in each song's tags, for the songs
     /// analysed so far
     analyses: HashMap<PathBuf, (Report, Grade)>,
@@ -119,6 +122,8 @@ pub struct MusicApp {
     analyses_scan: Option<Task<()>>,
     /// What the quality chart counts
     metric: quality_chart::Metric,
+    /// The guided tour: its step, and where its control is
+    tour: tutorial::Tour,
     /// Light or dark with the system, while no theme is chosen
     _appearance: Subscription,
 }
@@ -138,6 +143,7 @@ impl MusicApp {
             analyses: HashMap::new(),
             analyses_scan: None,
             metric: quality_chart::Metric::Grade,
+            tour: tutorial::Tour::default(),
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 if settings_store::get(cx).theme.is_empty() {
                     Theme::sync_system_appearance(Some(window), cx);
@@ -146,6 +152,9 @@ impl MusicApp {
         };
         app.reload();
         app.scan_analyses(cx);
+        if !settings_store::get(cx).tutorial_done {
+            app.start_tour(cx);
+        }
         if !errors.is_empty() {
             // the window's toast layer exists once this view is in place
             cx.defer_in(window, move |_, window, cx| {
@@ -253,8 +262,8 @@ impl MusicApp {
     }
 
     fn on_event(&mut self, event: Event) {
-        if let Event::Duplicate(pair) = event {
-            self.found.push(pair);
+        if let Event::Duplicate(group) = event {
+            self.found.push(group);
             return;
         }
         let Some(job) = self.job.as_mut() else {
@@ -458,12 +467,14 @@ impl MusicApp {
 
     fn go(&mut self, screen: Screen, cx: &mut Context<Self>) {
         self.screen = screen;
+        self.tour_follow(screen);
         cx.notify();
     }
 }
 
 impl Render for MusicApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tour_frame_start();
         let screen = match self.screen {
             Screen::Home => self.home(cx),
             Screen::Download => self.download(cx),
@@ -488,25 +499,37 @@ impl Render for MusicApp {
                             .child(ts!("common.library", path = self.library.root.display())),
                     )
                     .child(
-                        Button::new("settings")
-                            .ghost()
-                            .icon(IconName::Settings)
-                            .label(t!("common.settings"))
-                            .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Settings, cx))),
+                        self.tour_target(
+                            Target::Settings,
+                            Button::new("settings")
+                                .ghost()
+                                .icon(IconName::Settings)
+                                .label(t!("common.settings"))
+                                .on_click(
+                                    cx.listener(|app, _, _, cx| app.go(Screen::Settings, cx)),
+                                ),
+                            cx,
+                        ),
                     )
                     .child(
-                        Button::new("library")
-                            .outline()
-                            .label(t!("common.change_folder"))
-                            .disabled(self.job.is_some())
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                if app.job.is_none() {
-                                    app.choose_library(window, cx);
-                                }
-                            })),
+                        self.tour_target(
+                            Target::Library,
+                            Button::new("library")
+                                .outline()
+                                .label(t!("common.change_folder"))
+                                .disabled(self.job.is_some())
+                                .on_click(cx.listener(|app, _, window, cx| {
+                                    if app.job.is_none() {
+                                        app.choose_library(window, cx);
+                                    }
+                                })),
+                            cx,
+                        ),
                     ),
             )
             .child(screen.flex_1().min_h_0())
+            // last: the screens and the header have marked the tour's control
+            .children(self.tour_overlay(window, cx))
     }
 }
 

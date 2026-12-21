@@ -402,27 +402,24 @@ dedup.title_one:
 dedup.title:
   fr: "%{count} doublon(s) trouvé(s)"
   en: "%{count} duplicates found"
-dedup.keep_other:
-  fr: Garder l'autre fichier
-  en: Keep the other file
-dedup.kept_column:
-  fr: TITRE 1 · GARDÉ
-  en: TITLE 1 · KEPT
-dedup.moved_column:
-  fr: TITRE 2 · DÉPLACÉ
-  en: TITLE 2 · MOVED
-dedup.info_column:
-  fr: INFOS
-  en: INFO
 dedup.help:
-  fr: "Les fichiers cochés de la colonne « Titre 2 » vont dans duplicates/ (rien n'est supprimé). ⇄ change le fichier gardé."
-  en: "The ticked files of the “Title 2” column go to duplicates/ (nothing is deleted). ⇄ swaps the file kept."
-dedup.clean_all:
-  fr: Tout nettoyer
-  en: Clean up all
-dedup.clean_selected:
-  fr: Nettoyer la sélection (%{count})
-  en: Clean up selection (%{count})
+  fr: "Cliquez la version à garder : les autres vont dans duplicates/ (rien n'est supprimé). Recliquez-la pour tout garder. Par défaut, la meilleure note est gardée."
+  en: "Click the version to keep: the others go to duplicates/ (nothing is deleted). Click it again to keep them all. By default, the best grade is kept."
+dedup.move_one:
+  fr: Déplacer %{count} fichier(s)
+  en: Move %{count} file
+dedup.move:
+  fr: Déplacer %{count} fichier(s)
+  en: Move %{count} files
+dedup.kept:
+  fr: GARDÉ
+  en: KEPT
+dedup.kept_all:
+  fr: gardé
+  en: kept
+dedup.all_kept:
+  fr: Tout gardé
+  en: All kept
 dedup.same_audio:
   fr: Son identique
   en: Identical audio
@@ -550,3 +547,86 @@ bin.missing_audio:
 bin.bad_packets:
   fr: Paquets corrompus
   en: Corrupt packets
+
+# ---- tutorial (the guided tour)
+tutorial.replay:
+  fr: Revoir le tutoriel
+  en: Replay the tutorial
+tutorial.library_title:
+  fr: "Votre bibliothèque"
+  en: "Your library"
+tutorial.library_text:
+  fr: "Le dossier de votre musique, dont le chemin est affiché à gauche. Changez-le ici : l'app rouvre le dernier choisi."
+  en: "Your music folder; its path is shown on the left. Change it here: the app reopens the last one chosen."
+tutorial.go_download_title:
+  fr: "Télécharger"
+  en: "Download"
+tutorial.go_download_text:
+  fr: "Ouvre l'écran de téléchargement. Cliquez dessus pour continuer."
+  en: "Opens the download screen. Click it to continue."
+tutorial.paste_title:
+  fr: "Ajouter des morceaux"
+  en: "Add songs"
+tutorial.paste_text:
+  fr: "Copiez des « Artiste - Titre » ou des liens, un par ligne, puis collez-les ici : ils rejoignent la liste « À télécharger »."
+  en: "Copy “Artist - Title” lines or links, one per line, then paste them here: they join the “To download” list."
+tutorial.start_title:
+  fr: "Lancer le téléchargement"
+  en: "Start downloading"
+tutorial.start_text:
+  fr: "Télécharge toute la liste. Un morceau refusé ou introuvable va dans « Échec du téléchargement », d'où vous pouvez le relancer."
+  en: "Downloads the whole list. A song that is rejected or not found goes to “Failed downloads”, where you can retry it."
+tutorial.dedup_title:
+  fr: "Doublons"
+  en: "Duplicates"
+tutorial.dedup_text:
+  fr: "Cherche les morceaux en double. Vous choisissez ensuite les copies à mettre de côté dans duplicates/."
+  en: "Finds duplicate songs. You then choose which copies to set aside in duplicates/."
+tutorial.sort_title:
+  fr: "Ranger selon Rekordbox"
+  en: "Sort by Rekordbox"
+tutorial.sort_text:
+  fr: "Lit vos playlists Rekordbox et montre ce qui changerait de dossier. Rien ne bouge avant que vous cliquiez « Appliquer »."
+  en: "Reads your Rekordbox playlists and shows which songs would change folder. Nothing moves until you click “Apply”."
+tutorial.grade_title:
+  fr: "Qualité audio"
+  en: "Audio quality"
+tutorial.grade_text:
+  fr: "Note la qualité de chaque morceau. Un graphique apparaît ensuite sous la bibliothèque : cliquez sur une barre pour voir ses morceaux et remplacer les moins bons."
+  en: "Grades the quality of each song. A chart then appears under the library: click a bar to see its songs and replace the weakest ones."
+tutorial.settings_title:
+  fr: "Paramètres"
+  en: "Settings"
+tutorial.settings_text:
+  fr: "Format, qualité, mots à éviter, thème… Cliquez dessus pour les ouvrir."
+  en: "Format, quality, words to avoid, theme… Click it to open them."
+tutorial.replay_title:
+  fr: "Revoir le tutoriel"
+  en: "Replay the tutorial"
+tutorial.replay_text:
+  fr: "Relancez ce tutoriel d'ici quand vous voulez."
+  en: "Restart this tutorial from here whenever you like."
+tutorial.resumes_after:
+  fr: "Il reprend à la fin de « %{job} »."
+  en: "It resumes when “%{job}” ends."
+tutorial.other_screen:
+  fr: Son étape est sur un autre écran.
+  en: Its step is on another screen.
+tutorial.paused:
+  fr: "Tutoriel en pause · %{step}"
+  en: "Tutorial paused · %{step}"
+tutorial.skip:
+  fr: Passer
+  en: Skip
+tutorial.resume:
+  fr: Reprendre
+  en: Resume
+tutorial.finish:
+  fr: Terminer
+  en: Finish
+tutorial.next:
+  fr: Suivant
+  en: Next
+tutorial.back:
+  fr: Précédent
+  en: Back

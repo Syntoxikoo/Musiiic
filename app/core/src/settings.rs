@@ -50,6 +50,10 @@ pub struct Settings {
     pub accent: String,
     /// The UI's language: one of `LANGUAGES`.
     pub language: String,
+
+    // ---- tutorial
+    /// The guided tour was finished or skipped: it no longer opens at launch.
+    pub tutorial_done: bool,
 }
 
 impl Default for Settings {
@@ -70,6 +74,7 @@ impl Default for Settings {
             font_size: 16,
             accent: DEFAULT_ACCENT.into(),
             language: DEFAULT_LANGUAGE.into(),
+            tutorial_done: false,
         }
     }
 }
@@ -127,5 +132,6 @@ mod tests {
         assert_eq!(s.speed, DEFAULT_SPEED);
         assert_eq!(s.language, DEFAULT_LANGUAGE);
         assert!(s.theme.is_empty() && s.cookies_browser.is_empty() && s.cookies_file.is_empty());
+        assert!(!s.tutorial_done);
     }
 }

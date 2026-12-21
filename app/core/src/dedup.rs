@@ -9,8 +9,9 @@
 //!   words and lengths within 2 s, which the Laya model judges to be the same
 //!   recording.
 //!
-//! The scan changes nothing: it reports pairs, and the user picks which ones
-//! [`move_to_duplicates`] moves (nothing is ever deleted).
+//! The scan changes nothing: it reports groups, each with a suggested copy to
+//! keep (the best grade), and the user picks what [`move_to_duplicates`] moves
+//! (nothing is ever deleted).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,6 +23,7 @@ use sha2::{Digest, Sha256};
 
 use crate::jobs::{Emitter, Event};
 use crate::library::{self, Library, file_name};
+use crate::quality::{self, Grade};
 use crate::titles::{song_key, word_overlap};
 use crate::tools;
 
@@ -45,12 +47,25 @@ pub enum DuplicateKind {
     Laya(f32),
 }
 
-/// Two files that look like the same song; `remove` is the one that would go.
+/// Files that look like the same song; `files[keep]` is the copy suggested to
+/// keep, the others would go.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DuplicatePair {
+pub struct DuplicateGroup {
     pub kind: DuplicateKind,
-    pub keep: SongFile,
-    pub remove: SongFile,
+    pub files: Vec<SongFile>,
+    pub keep: usize,
+}
+
+impl DuplicateGroup {
+    /// The files that would go to duplicates/.
+    pub fn copies(&self) -> impl Iterator<Item = &SongFile> {
+        let keep = self.keep;
+        self.files
+            .iter()
+            .enumerate()
+            .filter(move |(i, _)| *i != keep)
+            .map(|(_, f)| f)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,6 +73,8 @@ pub struct SongFile {
     pub path: PathBuf,
     pub seconds: f64,
     pub bytes: u64,
+    /// From the tags, if the song was graded.
+    pub grade: Option<Grade>,
 }
 
 /// `use_laya`: also ask Laya about near-matching titles (downloads it if missing).
@@ -122,44 +139,42 @@ pub fn find_duplicates(lib: &Library, use_laya: bool, out: &Emitter) -> anyhow::
         judge_with_laya(&pairs, out)
     };
 
-    let file = |path: &PathBuf| SongFile {
-        path: path.clone(),
-        seconds: lengths[path],
-        bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+    let group = |kind, paths: &[PathBuf]| {
+        let files: Vec<SongFile> = paths
+            .iter()
+            .map(|path| SongFile {
+                path: path.clone(),
+                seconds: lengths[path],
+                bytes: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                grade: quality::stored(path).and_then(|(_, grade)| grade),
+            })
+            .collect();
+        let keep = keeper(&files, &lib.main());
+        DuplicateGroup { kind, files, keep }
     };
-    let mut pairs = Vec::new();
-    for (kind, group) in exact
+    let mut groups: Vec<DuplicateGroup> = exact
         .iter()
-        .map(|g| (DuplicateKind::Exact, g))
-        .chain(same_title.iter().map(|g| (DuplicateKind::SameTitle, g)))
-    {
-        let keep = keeper(group, lib);
-        for other in group.iter().filter(|p| *p != keep) {
-            pairs.push(DuplicatePair {
-                kind,
-                keep: file(keep),
-                remove: file(other),
-            });
-        }
-    }
+        .map(|g| group(DuplicateKind::Exact, g))
+        .chain(
+            same_title
+                .iter()
+                .map(|g| group(DuplicateKind::SameTitle, g)),
+        )
+        .collect();
     for &(a, b, p) in &laya {
-        let pair = [a.clone(), b.clone()];
-        let keep = keeper(&pair, lib);
-        let other = if keep == a { b } else { a };
-        pairs.push(DuplicatePair {
-            kind: DuplicateKind::Laya(p as f32),
-            keep: file(keep),
-            remove: file(other),
-        });
+        groups.push(group(
+            DuplicateKind::Laya(p as f32),
+            &[a.clone(), b.clone()],
+        ));
     }
 
-    let summary = match pairs.len() {
+    let summary = match groups.len() {
         0 => t!("dedup.found_none").to_string(),
         1 => t!("dedup.found_one").to_string(),
         n => t!("dedup.found_other", count = n).to_string(),
     };
-    for pair in pairs {
-        out.emit(Event::Duplicate(pair));
+    for group in groups {
+        out.emit(Event::Duplicate(group));
     }
     out.emit(Event::Done {
         summary,
@@ -383,15 +398,20 @@ fn judge_with_laya<'a>(
     found
 }
 
-/// The copy to keep: one in in-play/ (in a playlist) if any, else the largest.
-fn keeper<'a>(files: &'a [PathBuf], lib: &Library) -> &'a PathBuf {
-    let main = lib.main();
+/// The index of the copy to keep: the best grade (graded before ungraded),
+/// then one in in-play/ (in a playlist), then the largest.
+fn keeper(files: &[SongFile], main: &Path) -> usize {
     files
         .iter()
-        .max_by_key(|p| {
-            let size = std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
-            (p.starts_with(&main), size)
+        .enumerate()
+        .max_by_key(|(_, f)| {
+            (
+                f.grade.map(std::cmp::Reverse),
+                f.path.starts_with(main),
+                f.bytes,
+            )
         })
+        .map(|(i, _)| i)
         .expect("a group has files")
 }
 
@@ -450,25 +470,27 @@ mod tests {
 
         let (out, rx) = Emitter::for_test();
         find_duplicates(&lib, false, &out).unwrap();
-        let pairs: Vec<DuplicatePair> = events(&rx)
+        let groups: Vec<DuplicateGroup> = events(&rx)
             .into_iter()
             .filter_map(|e| match e {
-                Event::Duplicate(pair) => Some(pair),
+                Event::Duplicate(group) => Some(group),
                 _ => None,
             })
             .collect();
-        assert_eq!(pairs.len(), 1);
-        assert_eq!(pairs[0].kind, DuplicateKind::Exact);
-        assert_eq!(pairs[0].keep.path, lib.main().join("A - Song.mp3"));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].kind, DuplicateKind::Exact);
         assert_eq!(
-            pairs[0].remove.path,
-            lib.unsorted().join("A - Song (2).mp3")
+            groups[0].files[groups[0].keep].path,
+            lib.main().join("A - Song.mp3")
         );
-        assert!(pairs[0].remove.bytes > 0 && pairs[0].remove.seconds > 2.0);
+        let copies: Vec<&SongFile> = groups[0].copies().collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(copies[0].path, lib.unsorted().join("A - Song (2).mp3"));
+        assert!(copies[0].bytes > 0 && copies[0].seconds > 2.0);
         // the scan alone moves nothing
         assert!(!lib.duplicates().exists());
 
-        let chosen = vec![pairs[0].remove.path.clone(), lib.main().join("gone.mp3")];
+        let chosen = vec![copies[0].path.clone(), lib.main().join("gone.mp3")];
         move_to_duplicates(&lib, &chosen, &out).unwrap();
         let moved: Vec<_> = std::fs::read_dir(lib.duplicates())
             .unwrap()
@@ -477,6 +499,35 @@ mod tests {
         assert_eq!(moved, ["A - Song (2).mp3"]);
         assert!(lib.unsorted().join("B - Other.mp3").exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_best_grade_is_kept_before_in_play_and_size() {
+        let main = Path::new("/lib/in-play");
+        let song = |path: &str, bytes, grade| SongFile {
+            path: PathBuf::from(path),
+            seconds: 200.0,
+            bytes,
+            grade,
+        };
+        let files = [
+            song("/lib/in-play/a.mp3", 9, Some(Grade::C)),
+            song("/lib/unsorted/b.mp3", 1, Some(Grade::A)),
+            song("/lib/unsorted/c.mp3", 5, None),
+        ];
+        assert_eq!(keeper(&files, main), 1);
+        // same grade: the one in in-play/
+        let files = [
+            song("/lib/unsorted/b.mp3", 9, Some(Grade::B)),
+            song("/lib/in-play/a.mp3", 1, Some(Grade::B)),
+        ];
+        assert_eq!(keeper(&files, main), 1);
+        // none graded: in-play/, then the largest
+        let files = [
+            song("/lib/unsorted/b.mp3", 9, None),
+            song("/lib/unsorted/c.mp3", 3, None),
+        ];
+        assert_eq!(keeper(&files, main), 0);
     }
 
     #[test]

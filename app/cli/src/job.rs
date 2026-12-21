@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::{IsTerminal, Write};
 use std::path::Path;
 
-use music_core::dedup::{DuplicateKind, DuplicatePair, SongFile};
+use music_core::dedup::{DuplicateGroup, DuplicateKind, SongFile};
 use music_core::jobs::{self, Event, Msg, Task};
 use music_core::library::Library;
 use music_core::settings::Settings;
@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct Outcome {
     pub failed_tracks: usize,
-    pub pairs: Vec<DuplicatePair>,
+    pub groups: Vec<DuplicateGroup>,
     pub can_apply: bool,
 }
 
@@ -30,7 +30,7 @@ pub fn run(task: Task, lib: &Library, settings: Settings, json: bool) -> anyhow:
             Msg::Event(event) => {
                 match &event {
                     Event::TrackFailed { .. } => outcome.failed_tracks += 1,
-                    Event::Duplicate(pair) => outcome.pairs.push(pair.clone()),
+                    Event::Duplicate(group) => outcome.groups.push(group.clone()),
                     Event::Done { can_apply, .. } => outcome.can_apply = *can_apply,
                     _ => {}
                 }
@@ -120,13 +120,21 @@ impl<'a> Printer<'a> {
                 query,
                 reason,
             } => format!("[{index}/{}] ✗ {query} : {reason}", self.total),
-            Event::Duplicate(pair) => format!(
-                "{:<11} garde  {}\n{:<11} copie  {}",
-                kind_label(pair.kind),
-                self.relative(&pair.keep.path),
-                "",
-                self.relative(&pair.remove.path),
-            ),
+            Event::Duplicate(group) => {
+                let line = |label: &str, song: &SongFile| {
+                    let grade = song.grade.map_or("-", |g| g.as_str());
+                    format!("{label}  {grade}  {}", self.relative(&song.path))
+                };
+                let mut text = format!(
+                    "{:<11} {}",
+                    kind_label(group.kind),
+                    line("garde", &group.files[group.keep])
+                );
+                for copy in group.copies() {
+                    text += &format!("\n{:<11} {}", "", line("copie", copy));
+                }
+                text
+            }
             Event::Graded {
                 file,
                 grade,
@@ -194,8 +202,8 @@ fn to_json(event: &Event) -> Option<Value> {
             query,
             reason,
         } => json!({"event": "track_failed", "index": index, "query": query, "reason": reason}),
-        Event::Duplicate(pair) => {
-            let (kind, confidence) = match pair.kind {
+        Event::Duplicate(group) => {
+            let (kind, confidence) = match group.kind {
                 DuplicateKind::Exact => ("exact", None),
                 DuplicateKind::SameTitle => ("same_title", None),
                 DuplicateKind::Laya(p) => ("laya", Some(p)),
@@ -204,8 +212,8 @@ fn to_json(event: &Event) -> Option<Value> {
                 "event": "duplicate",
                 "kind": kind,
                 "confidence": confidence,
-                "keep": song_json(&pair.keep),
-                "remove": song_json(&pair.remove),
+                "keep": song_json(&group.files[group.keep]),
+                "remove": group.copies().map(song_json).collect::<Vec<_>>(),
             })
         }
         Event::Graded {
@@ -222,5 +230,10 @@ fn to_json(event: &Event) -> Option<Value> {
 }
 
 fn song_json(song: &SongFile) -> Value {
-    json!({"path": song.path, "seconds": song.seconds, "bytes": song.bytes})
+    json!({
+        "path": song.path,
+        "seconds": song.seconds,
+        "bytes": song.bytes,
+        "grade": song.grade,
+    })
 }

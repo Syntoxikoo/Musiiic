@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::audio_analysis::Report;
-use crate::dedup::{self, DuplicatePair};
+use crate::dedup::{self, DuplicateGroup};
 use crate::library::Library;
 use crate::quality::{self, Grade};
 use crate::settings::Settings;
@@ -43,7 +43,7 @@ pub enum Event {
         done: usize,
         total: usize,
     },
-    Duplicate(DuplicatePair),
+    Duplicate(DuplicateGroup),
     /// A song's grade, new or read back from its tags.
     Graded {
         file: PathBuf,
