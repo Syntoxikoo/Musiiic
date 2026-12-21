@@ -6,8 +6,8 @@ _version: 2
 
 # ---- jobs
 jobs.busy:
-  fr: Une autre tâche est déjà en cours (dans MUSIIIC ou musiiic-cli)
-  en: Another task is already running (in MUSIIIC or musiiic-cli)
+  fr: Une autre tâche est déjà en cours
+  en: Another task is already running
 
 # ---- command_line
 command_line.not_bundled:

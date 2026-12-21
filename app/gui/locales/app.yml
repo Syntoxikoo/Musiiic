@@ -61,8 +61,8 @@ settings.language:
   fr: Langue
   en: Language
 settings.language_description:
-  fr: La langue de l'interface.
-  en: The language of the interface.
+  fr: Langue de l'application.
+  en: Language of the interface.
 settings.download_page:
   fr: Téléchargement
   en: Downloads
@@ -100,7 +100,7 @@ settings.quality:
   fr: Qualité
   en: Quality
 settings.quality_description:
-  fr: Sans effet en flac et wav, qui ne perdent rien.
+  fr: Sans effet en flac et wav.
   en: No effect with flac and wav, which are lossless.
 settings.connection:
   fr: Connexion
@@ -506,7 +506,7 @@ bin.busy:
   fr: Une tâche est déjà en cours
   en: A task is already running
 bin.help:
-  fr: "Cochez des morceaux pour chercher sur YouTube une meilleure version du même enregistrement : elle prend leur place, l'ancien fichier va dans replaced/. Survolez un morceau pour voir toute son analyse."
+  fr: "Cochez des morceaux pour chercher une meilleure version du même enregistrement : elle prend leur place, l'ancien fichier va dans replaced/. Survolez un morceau pour voir toute son analyse."
   en: "Tick songs to search YouTube for a better copy of the same recording: it takes their place, and the old file goes to replaced/. Hover over a song to see its whole analysis."
 bin.close_rekordbox:
   fr: "Fermez Rekordbox avant : ses morceaux gardent repères et playlists."
@@ -556,7 +556,7 @@ tutorial.library_title:
   fr: "Votre bibliothèque"
   en: "Your library"
 tutorial.library_text:
-  fr: "Le dossier de votre musique, dont le chemin est affiché à gauche. Changez-le ici : l'app rouvre le dernier choisi."
+  fr: "Le dossier de votre musique (le chemin est affiché à gauche). Changez-le ici : l'app rouvre le dernier choisi."
   en: "Your music folder; its path is shown on the left. Change it here: the app reopens the last one chosen."
 tutorial.go_download_title:
   fr: "Télécharger"
