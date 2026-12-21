@@ -107,8 +107,8 @@ pub struct MusicApp {
     analyses_scan: Option<Task<()>>,
     /// What the quality chart counts
     metric: quality_chart::Metric,
-    /// The guided tour's current step, while it is open
-    tour: Option<usize>,
+    /// The guided tour: its step, and where its control is
+    tour: tutorial::Tour,
     /// Light or dark with the system, while no theme is chosen
     _appearance: Subscription,
 }
@@ -128,7 +128,7 @@ impl MusicApp {
             analyses: HashMap::new(),
             analyses_scan: None,
             metric: quality_chart::Metric::Grade,
-            tour: None,
+            tour: tutorial::Tour::default(),
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 if settings_store::get(cx).theme.is_empty() {
                     Theme::sync_system_appearance(Some(window), cx);
@@ -458,7 +458,8 @@ impl MusicApp {
 }
 
 impl Render for MusicApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.tour_frame_start();
         let screen = match self.screen {
             Screen::Home => self.home(cx),
             Screen::Download => self.download(cx),
@@ -483,7 +484,7 @@ impl Render for MusicApp {
                             .child(format!("Bibliothèque : {}", self.library.root.display())),
                     )
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::Settings,
                             Button::new("settings")
                                 .ghost()
@@ -496,7 +497,7 @@ impl Render for MusicApp {
                         ),
                     )
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::Library,
                             Button::new("library")
                                 .outline()
@@ -512,6 +513,8 @@ impl Render for MusicApp {
                     ),
             )
             .child(screen.flex_1().min_h_0())
+            // last: the screens and the header have marked the tour's control
+            .children(self.tour_overlay(window, cx))
     }
 }
 

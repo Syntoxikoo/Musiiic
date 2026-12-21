@@ -39,11 +39,15 @@ impl MusicApp {
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
                     )
                     .child(
-                        Button::new("tour-again")
-                            .ghost()
-                            .icon(IconName::Info)
-                            .label("Revoir le tutoriel")
-                            .on_click(cx.listener(|app, _, _, cx| app.start_tour(cx))),
+                        self.tour_target(
+                            Target::Replay,
+                            Button::new("tour-again")
+                                .ghost()
+                                .icon(IconName::Info)
+                                .label("Revoir le tutoriel")
+                                .on_click(cx.listener(|app, _, _, cx| app.start_tour(cx))),
+                            cx,
+                        ),
                     ),
             )
             .child(

@@ -90,20 +90,20 @@ impl MusicApp {
                             .on_click(cx.listener(|app, _, _, cx| app.go(Screen::Home, cx))),
                     )
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::Paste,
                             Button::new("paste")
-                                .flex_1()
                                 .label("Coller du presse-papier")
                                 .on_click(cx.listener(|app, _, window, cx| app.paste(window, cx))),
                             cx,
-                        ),
+                        )
+                        .flex_1(),
                     ),
             )
             .child(
                 h_flex()
                     .gap_3()
-                    .child(self.spot(Target::Start, start, cx))
+                    .child(self.tour_target(Target::Start, start, cx).flex_1())
                     .children(stop),
             )
             .child(

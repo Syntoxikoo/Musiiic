@@ -33,7 +33,7 @@ impl MusicApp {
                     .gap_3()
                     .w(px(320.))
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::GoDownload,
                             Button::new("go-download")
                                 .primary()
@@ -45,7 +45,7 @@ impl MusicApp {
                         ),
                     )
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::Dedup,
                             Button::new("dedup")
                                 .label("Nettoyer les doublons")
@@ -58,7 +58,7 @@ impl MusicApp {
                         ),
                     )
                     .child(
-                        self.spot(
+                        self.tour_target(
                             Target::Sort,
                             Button::new("sort")
                                 .label("Mettre à jour les dossiers")
@@ -172,7 +172,9 @@ impl MusicApp {
                     ))
                 })
                 .disabled(self.job.is_some());
-            return self.spot(Target::Grade, grade, cx);
+            return self
+                .tour_target(Target::Grade, grade, cx)
+                .into_any_element();
         };
         // The songs being analysed finish first; the next run picks up the rest.
         h_flex()
